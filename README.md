@@ -69,9 +69,10 @@ HOST=0.0.0.0 PORT=3000 deno task start
 - **Level Bands**: Drag either thumb (or use `ArrowLeft`/`ArrowRight` when
   focused) on the `FL000–FL600` multislider to highlight your vertical sector
   and dim out-of-band traffic.
-- **Map Layers**: Click layer buttons at the bottom bar to toggle sector
-  boundaries, airways, fixes, airports/runways, CTR/TMA rings, VOR/NDB navaids,
-  and restricted areas (hover for full layer name tooltips).
+- **Map Layers**: Click **Layers** in the bottom bar (or press `l`) to open the
+  floating **Map Layers** window and toggle sector boundaries, airways, fixes,
+  airports/runways, CTR/TMA rings, VOR/NDB navaids, and restricted areas (with
+  quick **All** / **Reset** actions).
 
 ### Keyboard Shortcuts
 
@@ -85,8 +86,9 @@ Active whenever focus is not inside the text command input:
 | `d`            | Toggle map element descriptions/labels on/off                                                                                                             |
 | `m`            | Toggle Maximize mode (radar fills 100% of the browser viewport)                                                                                           |
 | `c`            | Toggle floating chat-style Radio Conversations window (also via **Radio Log** toolbar button)                                                             |
+| `l`            | Toggle floating Map Layers window (also via **Layers** footer button)                                                                                     |
 | `h` / `?`      | Toggle floating ICAO Doc 4444 phraseology cheat sheet (also via **Phraseology** toolbar button)                                                           |
-| `Escape`       | Close Radio Conversations / phraseology cheat sheet / exit Maximize mode / blur focused input                                                             |
+| `Escape`       | Close open floating windows (Radio Conversations, Map Layers, Phraseology) / exit Maximize mode / blur focused input                                      |
 
 ## ATC Voice & Text Clearances
 

@@ -294,11 +294,76 @@
         </div>
       </aside>
 
-      <!-- Floating Bottom Frosted-Glass Footer Stack (Message Line + Map Layers) -->
-      <div id="bottom-chrome" class="floating-chrome floating-chrome--bottom">
+      <!-- Floating Map Layers Window (Hotkey: L) -->
+      <aside
+        id="layers-panel"
+        class="layers-panel"
+        role="dialog"
+        aria-label="Map Layers"
+        hidden
+      >
+        <div id="layers-header" class="cheatsheet-header" title="Drag to move">
+          <span class="cheatsheet-title">Map Layers</span>
+          <div class="cheatsheet-header-actions">
+            <kbd class="cheatsheet-kbd">L</kbd>
+            <button
+              id="layers-all"
+              type="button"
+              class="rchat-header-btn"
+              title="Show all map layers"
+            >
+              All
+            </button>
+            <button
+              id="layers-defaults"
+              type="button"
+              class="rchat-header-btn"
+              title="Restore default map layers"
+            >
+              Reset
+            </button>
+            <button
+              id="layers-close"
+              type="button"
+              class="cheatsheet-close"
+              aria-label="Close map layers window"
+              title="Close (L or Esc)"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+
+        <div
+          id="layers-list"
+          class="layers-list"
+          role="group"
+          aria-label="Sector map layers"
+        ></div>
+
+        <footer id="layers-footer" class="layers-footer">
+          No map loaded
+        </footer>
+      </aside>
+
+      <!-- Floating Bottom Frosted-Glass Footer (Layers Trigger + Message Line + Command Input) -->
+      <footer id="bottom-chrome"
+        class="floating-chrome floating-chrome--bottom">
         <!-- Message Line & Always-Visible Inline Command Input (Req. 36) -->
         <section id="message-bar" class="message-bar"
           aria-label="Radio log and command input">
+          <button
+            id="btn-layers"
+            type="button"
+            class="ctrl-btn ctrl-btn--layers"
+            aria-pressed="false"
+            aria-controls="layers-panel"
+            title="Toggle Map Layers window (L)"
+          >
+            <span>Layers</span>
+            <span id="layers-count" class="ctrl-count-badge" hidden></span>
+          </button>
+          <span class="message-bar-divider" aria-hidden="true"></span>
           <div id="message-line" class="message-line" role="status"
             aria-live="polite">
             Loading Langen training sector map…
@@ -318,11 +383,7 @@
             </button>
           </form>
         </section>
-
-        <!-- Map-Layer Control Bar (Thesis Fig. 40; Req. 26-27) -->
-        <footer id="layer-bar" class="layer-bar"
-          aria-label="Map layers"></footer>
-      </div>
+      </footer>
     </div>
 
     <script type="module" src="/dist/client.js"></script>

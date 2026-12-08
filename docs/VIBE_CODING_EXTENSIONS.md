@@ -15,7 +15,7 @@ implementation and iterative extensions remain clearly separated.
 | Track                                | Scope                                                                                                                                        | Reference                                                            |
 | :----------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
 | **Initial Implementation (Ph. 1–6)** | DMS & Snyder stereographic projection, XML map parser, dual-canvas SDD, Supervisor FSM, kinematic + offline ADS-B replay, browser STT/TTS/Keep/Play, deterministic ICAO parser, manual label deconflicting, Level Bands, layers, tests & docs. | [`ARCHITECTURE.md`](./ARCHITECTURE.md), [`IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md) |
-| **Vibe-Coded Extensions (`VC-01`–`VC-17`)** | Real-time OpenSky ADS-B feed, local Ollama/Gemma 4 NLU & native audio STT, ICAO pseudo-pilot & strict mode, DFS identification, initial-contact guard & radio-check phraseology, floating cheat sheet, configurable PTT release tail (`config.json`), optional advanced client-side conversation tracking, 3-layer anti-hallucination guardrails, floating chat-style radio conversation log, system-aware aerospace daylight theme with manual override toggle, full-bleed `z-index: 0` radar canvas with frosted-glass floating chrome, and UX refinements discovered during live radio/radar testing. | This document |
+| **Vibe-Coded Extensions (`VC-01`–`VC-18`)** | Real-time OpenSky ADS-B feed, local Ollama/Gemma 4 NLU & native audio STT, ICAO pseudo-pilot & strict mode, DFS identification, initial-contact guard & radio-check phraseology, floating cheat sheet, configurable PTT release tail (`config.json`), optional advanced client-side conversation tracking, 3-layer anti-hallucination guardrails, floating chat-style radio conversation log, system-aware aerospace daylight theme with manual override toggle, full-bleed `z-index: 0` radar canvas with frosted-glass floating chrome, dedicated floating Map Layers window, and UX refinements discovered during live radio/radar testing. | This document |
 
 > **Design Invariant**: Every extension preserves the baseline's **zero-plugin,
 > zero-external-bundler, offline-capable** architecture. Local AI (Ollama /
@@ -24,7 +24,7 @@ implementation and iterative extensions remain clearly separated.
 
 ---
 
-## 2. At a Glance (`VC-01` – `VC-17`)
+## 2. At a Glance (`VC-01` – `VC-18`)
 
 - **`VC-01`**: Keep VRR speech transcripts out of the manual fallback text input
 - **`VC-02`**: Realistic staggered pilot check-ins (entering flights only)
@@ -43,10 +43,11 @@ implementation and iterative extensions remain clearly separated.
 - **`VC-15`**: Floating chat-style **Radio Conversations** window (`c` hotkey / **Radio Log** toolbar button)
 - **`VC-16`**: Cool aerospace daylight theme derived from dark mode, synced to OS `prefers-color-scheme` with manual override toggle
 - **`VC-17`**: Full-viewport `z-index: 0` radar canvas with semi-transparent blurred floating toolbar & footer and dynamic HUD safe insets
+- **`VC-18`**: Dedicated draggable floating **Map Layers** window (`l` hotkey / footer **Layers** button with active count badge)
 
 ---
 
-## 3. Detailed Requirements Catalog (`VC-01` – `VC-17`)
+## 3. Detailed Requirements Catalog (`VC-01` – `VC-18`)
 
 ### `VC-01` — Keep VRR Speech Transcripts Out of Fallback Text Input
 - **Motivation**: Pre-filling recognized Push-to-Talk transcripts into the manual
@@ -401,6 +402,25 @@ implementation and iterative extensions remain clearly separated.
 
 ---
 
+### `VC-18` — Dedicated Floating Map Layers Window
+- **Motivation**: Moving map-layer toggles out of the bottom bar reclaims
+  vertical radar airspace and eliminates truncated button labels so every sector
+  map layer can be read and toggled clearly.
+- **Behavior**:
+  - Replaced `#layer-bar` with a draggable frosted-glass `#layers-panel`
+    floating window (`z-index: 25`, anchored bottom-left above `#bottom-chrome`,
+    pointer/wheel isolated, inset-clamped on drag & resize).
+  - Triggered by the compact **Layers** button (showing live `active/total`
+    count badge) on the left of `#message-bar` or via the `l` hotkey (`Escape`
+    closes).
+  - Displays full untruncated layer names with custom checkboxes, per-layer
+    element counts, and quick header **All** / **Reset** (restore map defaults)
+    actions while persisting selections per map via `ConfigStore`.
+- **Files**: `client/ui/layer-panel.ts`, `client/index.html`,
+  `client/styles/radar.css`, `client/main.ts`.
+
+---
+
 ## 4. Additional Files Beyond `docs/IMPLEMENTATION_PLAN.md`
 
 | File | Introduced By | Purpose |
@@ -420,6 +440,7 @@ implementation and iterative extensions remain clearly separated.
 | `tests/conversation_tracker_test.ts` | `VC-13` | Unit tests for `ConversationTracker` deferral, FIFO drain, pause & flush |
 | `client/ui/radio-chat.ts` | `VC-15` | Pure `RadioChatStore` + draggable floating chat-style `RadioChatPanel` |
 | `tests/radio_chat_test.ts` | `VC-15` | Unit tests for `RadioChatStore` pending resolution, filtering & lifecycle |
+| `client/ui/layer-panel.ts` | `VC-18` | Draggable floating **Map Layers** window replacing the bottom layer bar |
 
 ## 5. Environment Variables Added by Extensions
 

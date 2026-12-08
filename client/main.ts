@@ -38,7 +38,7 @@ import {
 } from "./supervisor/fsm.ts";
 import { SupervisorUi } from "./supervisor/supervisor-ui.ts";
 import { CheatSheetPanel } from "./ui/cheat-sheet.ts";
-import { LayerBar } from "./ui/layer-bar.ts";
+import { LayerPanel } from "./ui/layer-panel.ts";
 import { LevelBandSlider } from "./ui/level-bands.ts";
 import { MessageLine } from "./ui/message-line.ts";
 import { RadioChatPanel } from "./ui/radio-chat.ts";
@@ -102,7 +102,6 @@ async function bootstrap(): Promise<void> {
   const radarContainer = requireElement<HTMLElement>("radar-container");
   const mapCanvas = requireElement<HTMLCanvasElement>("map-canvas");
   const radarCanvas = requireElement<HTMLCanvasElement>("radar-canvas");
-  const layerBarEl = requireElement<HTMLElement>("layer-bar");
 
   const mapCtxRaw = mapCanvas.getContext("2d");
   const radarCtxRaw = radarCanvas.getContext("2d");
@@ -269,6 +268,7 @@ async function bootstrap(): Promise<void> {
     );
     cheatSheet?.clampIntoBounds();
     radioChat?.clampIntoBounds();
+    layerPanel?.clampIntoBounds();
     if (redraw) {
       redrawDynamic();
     }
@@ -558,16 +558,36 @@ async function bootstrap(): Promise<void> {
     getInsets: getSafeInsets,
   });
 
-  const layerBar = new LayerBar(layerBarEl, (layerId, visible) => {
-    if (visible) {
-      visibleLayers.add(layerId);
-    } else {
-      visibleLayers.delete(layerId);
-    }
-    if (currentMap) {
-      configStore.setVisibleLayers(currentMap.id, [...visibleLayers]);
-    }
-    redrawStatic();
+  const layerPanel = new LayerPanel({
+    panel: requireElement<HTMLElement>("layers-panel"),
+    container: radarContainer,
+    toggleBtn: requireElement<HTMLButtonElement>("btn-layers"),
+    countBadge: requireElement<HTMLElement>("layers-count"),
+    closeBtn: requireElement<HTMLButtonElement>("layers-close"),
+    allBtn: requireElement<HTMLButtonElement>("layers-all"),
+    defaultsBtn: requireElement<HTMLButtonElement>("layers-defaults"),
+    dragHandle: requireElement<HTMLElement>("layers-header"),
+    listContainer: requireElement<HTMLElement>("layers-list"),
+    footerStatus: requireElement<HTMLElement>("layers-footer"),
+    onToggle: (layerId, visible) => {
+      if (visible) {
+        visibleLayers.add(layerId);
+      } else {
+        visibleLayers.delete(layerId);
+      }
+      if (currentMap) {
+        configStore.setVisibleLayers(currentMap.id, [...visibleLayers]);
+      }
+      redrawStatic();
+    },
+    onBulkChange: (nextVisible) => {
+      visibleLayers = new Set(nextVisible);
+      if (currentMap) {
+        configStore.setVisibleLayers(currentMap.id, [...visibleLayers]);
+      }
+      redrawStatic();
+    },
+    getInsets: getSafeInsets,
   });
 
   function syncSupervisorUi(): void {
@@ -623,7 +643,7 @@ async function bootstrap(): Promise<void> {
         viewport.fitToSpan(currentMap.projection.initialSpanMeters);
       }
 
-      layerBar.setLayers(currentMap.layers, visibleLayers);
+      layerPanel.setLayers(currentMap.layers, visibleLayers);
       redrawAll();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -647,7 +667,7 @@ async function bootstrap(): Promise<void> {
 
     supervisorUi.clearExercises();
     supervisorUi.setSpeed(1);
-    layerBar.clear();
+    layerPanel.clear();
     syncSupervisorUi();
     redrawAll();
 
@@ -918,9 +938,10 @@ async function bootstrap(): Promise<void> {
   // Keyboard shortcuts & Space Push-to-Talk (Req. 14-15, 24, 29-32)
   globalThis.addEventListener("keydown", (ev: KeyboardEvent) => {
     if (ev.key === "Escape") {
-      if (cheatSheet.isOpen || radioChat.isOpen) {
+      if (cheatSheet.isOpen || radioChat.isOpen || layerPanel.isOpen) {
         if (cheatSheet.isOpen) cheatSheet.setOpen(false);
         if (radioChat.isOpen) radioChat.setOpen(false);
+        if (layerPanel.isOpen) layerPanel.setOpen(false);
         return;
       }
       if (document.activeElement instanceof HTMLElement) {
@@ -952,6 +973,8 @@ async function bootstrap(): Promise<void> {
       cheatSheet.toggle();
     } else if (key === "c") {
       radioChat.toggle();
+    } else if (key === "l") {
+      layerPanel.toggle();
     } else if (key === "i") {
       const nextTheme: ThemeMode = getEffectiveTheme() === "dark"
         ? "daylight"
