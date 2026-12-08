@@ -1,7 +1,9 @@
 import { assertEquals, assertMatch } from "@std/assert";
 import {
+  computeMaxFrameRms,
   downsampleFloat32,
   encodePcm16MonoWav,
+  MIN_SPEECH_FRAME_RMS,
   uint8ArrayToBase64,
 } from "../client/audio/wav-encoder.ts";
 import {
@@ -95,6 +97,11 @@ const ENABLED_CONFIG: OllamaNluConfig = {
 };
 
 Deno.test("Ollama NLU validator: accepts valid structured JSON, normalizes feet & fix names, and preserves pseudo-pilot rejections", () => {
+  const fullCompoundCtx: ClearanceParseContext = {
+    ...BASE_CTX,
+    text:
+      "Air France 324 direct Spessart climb flight level 280 turn right heading 090 reduce speed 250",
+  };
   const outcome = validateOllamaClearanceJson(
     JSON.stringify({
       recognized: true,
@@ -106,7 +113,7 @@ Deno.test("Ollama NLU validator: accepts valid structured JSON, normalizes feet 
       targetSpeedKt: 250,
       pilotReply: null,
     }),
-    BASE_CTX,
+    fullCompoundCtx,
   );
 
   assertEquals(outcome?.engine, "ollama");
@@ -129,7 +136,7 @@ Deno.test("Ollama NLU validator: accepts valid structured JSON, normalizes feet 
       identified: true,
       pilotReply: null,
     }),
-    BASE_CTX,
+    { ...BASE_CTX, text: "Lufthansa one five x-ray identified" },
   );
   assertEquals(identOutcome?.command, { callsign: "DLH15X", identified: true });
 
@@ -141,13 +148,14 @@ Deno.test("Ollama NLU validator: accepts valid structured JSON, normalizes feet 
       radioCheck: true,
       pilotReply: null,
     }),
-    BASE_CTX,
+    { ...BASE_CTX, text: "Air France three two four radio check" },
   );
   assertEquals(radioOutcome?.command, { callsign: "AFR324", radioCheck: true });
 
   // VC-11: Unidentified aircraft rejects premature control clearance & strips hallucinated DCT during ident
   const unidentCtx: ClearanceParseContext = {
     ...BASE_CTX,
+    text: "Lufthansa one five x-ray identified",
     aircraft: SAMPLE_AIRCRAFT.map((a) => ({ ...a, identified: false })),
   };
   const hallucinatedDctOnIdent = validateOllamaClearanceJson(
@@ -172,7 +180,10 @@ Deno.test("Ollama NLU validator: accepts valid structured JSON, normalizes feet 
       targetFlightLevel: 280,
       pilotReply: null,
     }),
-    unidentCtx,
+    {
+      ...unidentCtx,
+      text: "Air France three two four climb flight level two eight zero",
+    },
   );
   assertEquals(prematureClearance?.command, null);
   assertEquals(prematureClearance?.rejectedCallsign, "AFR324");
@@ -227,6 +238,116 @@ Deno.test("Ollama NLU validator: rejects hallucinated callsigns, unknown fixes, 
 
   // Malformed JSON returns null
   assertEquals(validateOllamaClearanceJson("{not-json", BASE_CTX), null);
+});
+
+Deno.test("Ollama NLU anti-hallucination guardrails: Guard A (empty audio transcript) & Guard B (keep grounded fields, strip ungrounded)", () => {
+  // Guard A: Audio mode rejects recognized=true when transcript is empty or too short
+  const emptyAudio = validateOllamaClearanceJson(
+    JSON.stringify({
+      transcript: "",
+      recognized: true,
+      callsign: "AFR324",
+      targetFlightLevel: 280,
+      pilotReply: null,
+    }),
+    {
+      aircraft: SAMPLE_AIRCRAFT,
+      fixes: SAMPLE_FIXES,
+      requireTranscript: true,
+    },
+  );
+  assertEquals(emptyAudio?.command, null);
+  assertEquals(
+    emptyAudio?.pilotText,
+    "Station calling Langen Radar, say again",
+  );
+
+  // Guard B (1b partial call): bare callsign + hesitant filler with hallucinated FL -> say again
+  const hesitantAudio = validateOllamaClearanceJson(
+    JSON.stringify({
+      transcript: "Air France three two four, uh",
+      recognized: true,
+      callsign: "AFR324",
+      targetFlightLevel: 280,
+      pilotReply: null,
+    }),
+    {
+      aircraft: SAMPLE_AIRCRAFT,
+      fixes: SAMPLE_FIXES,
+      requireTranscript: true,
+    },
+  );
+  assertEquals(hesitantAudio?.command, null);
+  assertEquals(hesitantAudio?.rejectedCallsign, "AFR324");
+  assertEquals(
+    hesitantAudio?.pilotText,
+    "Air France three two four, say again",
+  );
+
+  // Guard B (keep grounded part!): valid ident + hallucinated DCT & speed on already-identified aircraft
+  const partialGrounded = validateOllamaClearanceJson(
+    JSON.stringify({
+      transcript: "Lufthansa one five x-ray identified",
+      recognized: true,
+      callsign: "DLH15X",
+      identified: true,
+      directFix: "PSA",
+      targetSpeedKt: 250,
+      pilotReply: null,
+    }),
+    {
+      aircraft: SAMPLE_AIRCRAFT,
+      fixes: SAMPLE_FIXES,
+      requireTranscript: true,
+    },
+  );
+  assertEquals(partialGrounded?.command, {
+    callsign: "DLH15X",
+    identified: true,
+  });
+
+  // Guard B preserves STT homophone repairs when explicit action keywords are present
+  const sttHomophoneGrounded = validateOllamaClearanceJson(
+    JSON.stringify({
+      recognized: true,
+      callsign: "AFR324",
+      directFix: "PSA",
+      targetFlightLevel: 280,
+      pilotReply: null,
+    }),
+    BASE_CTX,
+  );
+  assertEquals(sttHomophoneGrounded?.command, {
+    callsign: "AFR324",
+    directFix: "PSA",
+    targetFlightLevel: 280,
+  });
+
+  // Prompt hardening: separate audio vs text prompts, negative & leading-zero heading examples
+  const textPrompt = buildSystemPrompt(false, "text");
+  const audioPrompt = buildSystemPrompt(false, "audio");
+  assertMatch(textPrompt, /When in doubt, DO NOT guess/i);
+  assertMatch(textPrompt, /Air France three two four, uh/i);
+  assertMatch(textPrompt, /zero three zero/i);
+  assertMatch(audioPrompt, /Strict audio transcription/i);
+  assertEquals(textPrompt.includes("Strict audio transcription"), false);
+
+  // Layer 1 WAV speech-energy metric: separates speech burst from silence/hum
+  const silent = new Float32Array(16_000); // 1s pure silence
+  assertEquals(computeMaxFrameRms(silent, 16_000), 0);
+
+  const hum = new Float32Array(16_000).fill(0.002); // quiet noise floor
+  assertEquals(computeMaxFrameRms(hum, 16_000) < MIN_SPEECH_FRAME_RMS, true);
+
+  // Short 100ms speech burst inside a 2-second clip still clears the threshold
+  const shortSpeech = new Float32Array(32_000);
+  for (let i = 10_000; i < 11_600; i++) {
+    shortSpeech[i] = Math.sin((2 * Math.PI * 300 * i) / 16_000) * 0.12;
+  }
+  assertEquals(
+    computeMaxFrameRms(shortSpeech, 16_000) > MIN_SPEECH_FRAME_RMS,
+    true,
+  );
 });
 
 Deno.test("Ollama NLU probe: detects installed model, audio capability, and missing/unreachable states", async () => {
@@ -362,6 +483,14 @@ Deno.test("OllamaClearanceNlu: hybrid mode fast-paths exact text and uses Gemma 
   assertEquals(lastRequestBody?.["model"], "gemma4:e4b");
   assertEquals(lastRequestBody?.["think"], false);
   assertEquals(lastRequestBody?.["stream"], false);
+  const sentMessages = lastRequestBody?.["messages"] as
+    | { content: string }[]
+    | undefined;
+  const userContent = sentMessages?.[1]?.content ?? "";
+  // Sector block omits heading/speed/type to avoid numeric anchoring (e.g. HDG328 -> 330)
+  assertMatch(userContent, /AFR324.*FL240/);
+  assertEquals(userContent.includes("HDG115"), false);
+  assertEquals(userContent.includes("320kt"), false);
 
   // 3. Natural conversational text that deterministic parser cannot parse -> escalates to Ollama
   const naturalTextResult = await nlu.resolve({

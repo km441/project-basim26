@@ -15,7 +15,7 @@ implementation and iterative extensions remain clearly separated.
 | Track                                | Scope                                                                                                                                        | Reference                                                            |
 | :----------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
 | **Initial Implementation (Ph. 1–6)** | DMS & Snyder stereographic projection, XML map parser, dual-canvas SDD, Supervisor FSM, kinematic + offline ADS-B replay, browser STT/TTS/Keep/Play, deterministic ICAO parser, manual label deconflicting, Level Bands, layers, tests & docs. | [`ARCHITECTURE.md`](./ARCHITECTURE.md), [`IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md) |
-| **Vibe-Coded Extensions (`VC-01`–`VC-12`)** | Real-time OpenSky ADS-B feed, local Ollama/Gemma 4 NLU & native audio STT, ICAO pseudo-pilot & strict mode, DFS identification, initial-contact guard & radio-check phraseology, floating cheat sheet, configurable PTT release tail, and UX refinements discovered during live radio/radar testing. | This document |
+| **Vibe-Coded Extensions (`VC-01`–`VC-14`)** | Real-time OpenSky ADS-B feed, local Ollama/Gemma 4 NLU & native audio STT, ICAO pseudo-pilot & strict mode, DFS identification, initial-contact guard & radio-check phraseology, floating cheat sheet, configurable PTT release tail, optional advanced client-side conversation tracking, 3-layer anti-hallucination guardrails, and UX refinements discovered during live radio/radar testing. | This document |
 
 > **Design Invariant**: Every extension preserves the baseline's **zero-plugin,
 > zero-external-bundler, offline-capable** architecture. Local AI (Ollama /
@@ -24,7 +24,7 @@ implementation and iterative extensions remain clearly separated.
 
 ---
 
-## 2. At a Glance (`VC-01` – `VC-12`)
+## 2. At a Glance (`VC-01` – `VC-14`)
 
 - **`VC-01`**: Keep VRR speech transcripts out of the manual fallback text input
 - **`VC-02`**: Realistic staggered pilot check-ins (entering flights only)
@@ -38,10 +38,12 @@ implementation and iterative extensions remain clearly separated.
 - **`VC-10`**: DFS radar identification (`identified` / `radar contact`) & radio/comm check phraseology
 - **`VC-11`**: Reject control clearances before initial contact (radar identification) & eliminate route-echo hallucinations
 - **`VC-12`**: Configurable client-side PTT release delay (`100 ms` default, `0–2000 ms`) to prevent trailing-syllable clipping
+- **`VC-13`**: Optional **Advanced client side conversation tracking** UI toggle to postpone initial radio contacts while the trainee is talking or mid-exchange
+- **`VC-14`**: 3-layer anti-hallucination pipeline (client silence gate + conservative Gemma prompt + transcript & action-keyword grounding)
 
 ---
 
-## 3. Detailed Requirements Catalog (`VC-01` – `VC-12`)
+## 3. Detailed Requirements Catalog (`VC-01` – `VC-14`)
 
 ### `VC-01` — Keep VRR Speech Transcripts Out of Fallback Text Input
 - **Motivation**: Pre-filling recognized Push-to-Talk transcripts into the manual
@@ -267,6 +269,60 @@ implementation and iterative extensions remain clearly separated.
 
 ---
 
+### `VC-13` — Advanced Client Side Conversation Tracking (Optional UI Toggle)
+- **Motivation**: During early ATC training, an entering aircraft's initial
+  radio check-in arriving while the trainee is already speaking (or awaiting a
+  readback) interrupts the active conversation and creates cognitive overload.
+- **Behavior**:
+  - Adds an optional switch toggle labeled **Advanced client side conversation
+    tracking** in `#level-bands-bar` (off by default, persisted in
+    `ConfigStore` / `localStorage`) with a live held-contact badge (`N held`).
+  - Implemented client-side in `ConversationTracker`: when enabled, incoming
+    initial radio contacts (`commandSummary === "CHECK-IN"`) are postponed while
+    the user is talking on PTT (including the release tail), during the brief
+    post-PTT grace window (`800 ms`, bridging async WAV/STT dispatch), while an
+    in-flight clearance awaits a pilot reply (with a `15 s` safety timeout), or
+    while pilot TTS is speaking.
+  - Direct clearance readbacks are always delivered immediately; postponed
+    check-ins drain FIFO one at a time once the channel settles.
+  - Proactively identifying an aircraft drops its stale deferred check-in;
+    pausing holds the queue until resumed; terminating/disconnecting clears it;
+    disabling the toggle flushes queued contacts immediately.
+- **Files**: `client/audio/conversation-tracker.ts`, `shared/types.ts`,
+  `client/config/config-store.ts`, `client/index.html`,
+  `client/styles/radar.css`, `client/main.ts`,
+  `tests/conversation_tracker_test.ts`, `tests/xml_map_parser_test.ts`.
+
+---
+
+### `VC-14` — Three-Layer Anti-Hallucination Pipeline (Silence Gate + Prompt + Grounding)
+- **Motivation**: Prevent `gemma4:e4b` from hallucinating clearances on silent
+  PTT presses, hesitant/partial calls (`"<callsign>, uh..."`), or attaching
+  unrequested fields to valid calls.
+- **Behavior**:
+  - **Layer 1 (Client Silence Gate)**: Computes 50 ms sliding-window max-frame
+    RMS (`computeMaxFrameRms`, threshold `MIN_SPEECH_FRAME_RMS = 0.01`) in
+    `wav-encoder.ts`; silent or ultra-short clips are dropped client-side with a
+    brief `"No speech detected — transmission not sent"` notice instead of
+    calling the backend.
+  - **Layer 2 (Prompt Tightening)**: Sets `temperature: 0`, adds explicit
+    *"When in doubt, DO NOT guess"* guidance with two negative few-shot examples
+    (partial/hesitant callsign and unintelligible/noise), and splits Rule 4 into
+    Browser STT homophone repair (`text`) vs. strict conservative audio
+    transcription (`audio`).
+  - **Layer 3 (Deterministic Validator Guardrails)**:
+    - *Guard A*: Audio mode requires a non-empty `transcript` (`>= 4` chars)
+      when `recognized === true`.
+    - *Guard B*: Each extracted clearance field must be grounded by matching
+      instruction cues in the input/transcript text; ungrounded fields are
+      stripped while any grounded part of the message is kept (falling back to
+      `"<spokenCallsign>, say again"` if nothing remains grounded).
+- **Files**: `client/audio/wav-encoder.ts`, `client/audio/sim-audio.ts`,
+  `server/ai/ollama-nlu.ts`, `tests/ollama_nlu_test.ts`,
+  `tests/sim_audio_test.ts`.
+
+---
+
 ## 4. Additional Files Beyond `docs/IMPLEMENTATION_PLAN.md`
 
 | File | Introduced By | Purpose |
@@ -280,6 +336,8 @@ implementation and iterative extensions remain clearly separated.
 | `tests/adsb_live_test.ts` | `VC-03` | Unit tests for live OpenSky polling, filtering, and backoff |
 | `tests/ollama_nlu_test.ts` | `VC-04`–`VC-10` | Unit & session tests for Ollama NLU, strict ICAO, WAV & audio STT |
 | `tests/sim_audio_test.ts` | `VC-12` | Unit tests for `SimAudioFacade` configurable PTT release delay |
+| `client/audio/conversation-tracker.ts` | `VC-13` | Client-side conversation state tracker postponing initial check-ins |
+| `tests/conversation_tracker_test.ts` | `VC-13` | Unit tests for `ConversationTracker` deferral, FIFO drain, pause & flush |
 
 ## 5. Environment Variables Added by Extensions
 

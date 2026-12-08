@@ -280,6 +280,7 @@ export interface ClientConfig {
   readonly voiceModel: string;
   readonly sttEngine: SttEngine;
   readonly pttReleaseDelayMs: number;
+  readonly advancedConversationTracking: boolean;
   readonly theme: ThemeMode;
   readonly showSpeedVector: boolean;
   readonly showDescriptions: boolean;

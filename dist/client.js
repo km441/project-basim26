@@ -28,8 +28,240 @@ function normalizePttReleaseDelayMs(value, fallback = DEFAULT_PTT_RELEASE_DELAY_
   return Math.max(MIN_PTT_RELEASE_DELAY_MS, Math.min(MAX_PTT_RELEASE_DELAY_MS, rounded));
 }
 
+// client/audio/conversation-tracker.ts
+var DEFAULT_CONVERSATION_SETTLE_DELAY_MS = 800;
+var DEFAULT_PENDING_RESPONSE_TIMEOUT_MS = 15e3;
+function isInitialRadioContact(msg) {
+  return msg.payload.commandSummary === "CHECK-IN";
+}
+var ConversationTracker = class {
+  #settleDelayMs;
+  #pendingResponseTimeoutMs;
+  #onDeliverCheckin;
+  #onDeferredCountChange;
+  #enabled;
+  #simRunning = false;
+  #pttActive = false;
+  #ttsActive = false;
+  #pendingTimers = [];
+  #deferred = [];
+  #cooldownTimer;
+  constructor(options) {
+    this.#enabled = options.enabled;
+    this.#settleDelayMs = Math.max(0, Math.round(options.settleDelayMs ?? DEFAULT_CONVERSATION_SETTLE_DELAY_MS));
+    this.#pendingResponseTimeoutMs = Math.max(100, Math.round(options.pendingResponseTimeoutMs ?? DEFAULT_PENDING_RESPONSE_TIMEOUT_MS));
+    this.#onDeliverCheckin = options.onDeliverCheckin;
+    this.#onDeferredCountChange = options.onDeferredCountChange;
+  }
+  get enabled() {
+    return this.#enabled;
+  }
+  get deferredCount() {
+    return this.#deferred.length;
+  }
+  get isConversationActive() {
+    return this.#pttActive || this.#ttsActive || this.#pendingTimers.length > 0;
+  }
+  get isChannelBusy() {
+    return this.isConversationActive || this.#cooldownTimer !== void 0;
+  }
+  setEnabled(enabled) {
+    if (this.#enabled === enabled) return;
+    this.#enabled = enabled;
+    if (!enabled) {
+      this.#clearCooldownTimer();
+      if (this.#simRunning && this.#deferred.length > 0) {
+        this.#flushAllDeferred();
+      }
+    }
+  }
+  setSimRunning(running) {
+    if (this.#simRunning === running) return;
+    this.#simRunning = running;
+    if (!running) {
+      this.#clearCooldownTimer();
+      return;
+    }
+    if (!this.#enabled && this.#deferred.length > 0) {
+      this.#flushAllDeferred();
+      return;
+    }
+    if (this.#enabled && this.#deferred.length > 0 && !this.isConversationActive) {
+      this.#startCooldownTimer();
+    }
+  }
+  setPttActive(active) {
+    if (this.#pttActive === active) return;
+    this.#pttActive = active;
+    if (active) {
+      this.#clearCooldownTimer();
+    } else if (this.#enabled && !this.isConversationActive) {
+      this.#startCooldownTimer();
+    }
+  }
+  setTtsActive(active) {
+    if (this.#ttsActive === active) return;
+    this.#ttsActive = active;
+    if (active) {
+      this.#clearCooldownTimer();
+    } else if (this.#enabled && !this.isConversationActive) {
+      this.#startCooldownTimer();
+    }
+  }
+  noteClearanceSent() {
+    this.#clearCooldownTimer();
+    const timer = globalThis.setTimeout(() => {
+      const idx = this.#pendingTimers.indexOf(timer);
+      if (idx !== -1) {
+        this.#pendingTimers.splice(idx, 1);
+      }
+      if (this.#enabled && this.#simRunning && !this.isConversationActive && this.#deferred.length > 0) {
+        this.#startCooldownTimer();
+      }
+    }, this.#pendingResponseTimeoutMs);
+    this.#pendingTimers.push(timer);
+  }
+  /**
+   * Process an incoming `voice:readback` message.
+   * Returns `true` if the caller should display & speak it immediately, or
+   * `false` if it is an initial radio contact postponed until the channel is clear.
+   */
+  handleReadback(msg) {
+    if (isInitialRadioContact(msg)) {
+      if (!this.#enabled) {
+        return true;
+      }
+      if (this.#simRunning && !this.isChannelBusy && this.#deferred.length === 0) {
+        return true;
+      }
+      this.#deferred.push(msg);
+      this.#emitDeferredCount();
+      if (this.#simRunning && !this.isChannelBusy) {
+        this.#startCooldownTimer();
+      }
+      return false;
+    }
+    this.#consumeOnePendingResponse();
+    if (msg.payload.accepted && msg.payload.callsign && msg.payload.commandSummary?.includes("IDENT") && this.#deferred.length > 0) {
+      const cs = msg.payload.callsign.toUpperCase();
+      const prevLen = this.#deferred.length;
+      for (let i = this.#deferred.length - 1; i >= 0; i--) {
+        if (this.#deferred[i].payload.callsign?.toUpperCase() === cs) {
+          this.#deferred.splice(i, 1);
+        }
+      }
+      if (this.#deferred.length !== prevLen) {
+        this.#emitDeferredCount();
+      }
+    }
+    if (this.#enabled && this.#simRunning && !this.isConversationActive && this.#deferred.length > 0) {
+      this.#startCooldownTimer();
+    }
+    return true;
+  }
+  /** Clear queued check-ins & timers on exercise terminate / disconnect. */
+  resetSession() {
+    this.#simRunning = false;
+    this.#pttActive = false;
+    this.#ttsActive = false;
+    this.#clearCooldownTimer();
+    this.#clearPendingTimers();
+    if (this.#deferred.length > 0) {
+      this.#deferred.length = 0;
+      this.#emitDeferredCount();
+    }
+  }
+  dispose() {
+    this.resetSession();
+  }
+  #consumeOnePendingResponse() {
+    const oldest = this.#pendingTimers.shift();
+    if (oldest !== void 0) {
+      globalThis.clearTimeout(oldest);
+    }
+  }
+  #startCooldownTimer() {
+    this.#clearCooldownTimer();
+    if (this.#settleDelayMs <= 0) {
+      this.#onCooldownElapsed();
+      return;
+    }
+    this.#cooldownTimer = globalThis.setTimeout(() => {
+      this.#cooldownTimer = void 0;
+      this.#onCooldownElapsed();
+    }, this.#settleDelayMs);
+  }
+  #onCooldownElapsed() {
+    if (!this.#enabled || !this.#simRunning || this.isConversationActive || this.#deferred.length === 0) {
+      return;
+    }
+    const next = this.#deferred.shift();
+    this.#emitDeferredCount();
+    if (next) {
+      this.#onDeliverCheckin(next);
+    }
+    if (this.#enabled && this.#simRunning && !this.isChannelBusy && this.#deferred.length > 0) {
+      this.#startCooldownTimer();
+    }
+  }
+  #flushAllDeferred() {
+    if (this.#deferred.length === 0) return;
+    const queued = this.#deferred.splice(0, this.#deferred.length);
+    this.#emitDeferredCount();
+    for (const msg of queued) {
+      this.#onDeliverCheckin(msg);
+    }
+  }
+  #clearCooldownTimer() {
+    if (this.#cooldownTimer !== void 0) {
+      globalThis.clearTimeout(this.#cooldownTimer);
+      this.#cooldownTimer = void 0;
+    }
+  }
+  #clearPendingTimers() {
+    while (this.#pendingTimers.length > 0) {
+      const t = this.#pendingTimers.pop();
+      if (t !== void 0) {
+        globalThis.clearTimeout(t);
+      }
+    }
+  }
+  #emitDeferredCount() {
+    this.#onDeferredCountChange?.(this.#deferred.length);
+  }
+};
+
 // client/audio/wav-encoder.ts
 var TARGET_AUDIO_SAMPLE_RATE = 16e3;
+var SPEECH_FRAME_WINDOW_MS = 50;
+var MIN_SPEECH_FRAME_RMS = 0.01;
+function computeMaxFrameRms(samples, sampleRate, windowMs = SPEECH_FRAME_WINDOW_MS) {
+  if (samples.length === 0 || sampleRate <= 0) return 0;
+  const windowSize = Math.max(1, Math.round(sampleRate * windowMs / 1e3));
+  if (samples.length <= windowSize) {
+    let sumSq2 = 0;
+    for (let i = 0; i < samples.length; i++) {
+      sumSq2 += samples[i] * samples[i];
+    }
+    return Math.sqrt(sumSq2 / samples.length);
+  }
+  let sumSq = 0;
+  for (let i = 0; i < windowSize; i++) {
+    sumSq += samples[i] * samples[i];
+  }
+  let maxMeanSq = sumSq / windowSize;
+  for (let i = windowSize; i < samples.length; i++) {
+    const incoming = samples[i];
+    const outgoing = samples[i - windowSize];
+    sumSq += incoming * incoming - outgoing * outgoing;
+    if (sumSq < 0) sumSq = 0;
+    const meanSq = sumSq / windowSize;
+    if (meanSq > maxMeanSq) {
+      maxMeanSq = meanSq;
+    }
+  }
+  return Math.sqrt(maxMeanSq);
+}
 function downsampleFloat32(input, inputSampleRate, targetSampleRate) {
   if (input.length === 0 || inputSampleRate <= 0 || targetSampleRate <= 0 || inputSampleRate === targetSampleRate) {
     return input;
@@ -118,10 +350,12 @@ async function blobToWavBase64(blob, targetSampleRate = TARGET_AUDIO_SAMPLE_RATE
       }
     }
     const resampled = downsampleFloat32(mono, decoded.sampleRate, targetSampleRate);
+    const maxFrameRms = computeMaxFrameRms(resampled, targetSampleRate);
     const wavBytes = encodePcm16MonoWav(resampled, targetSampleRate);
     return {
       base64: uint8ArrayToBase64(wavBytes),
-      durationSec: decoded.duration
+      durationSec: decoded.duration,
+      maxFrameRms
     };
   } finally {
     void ctx.close().catch(() => {
@@ -657,10 +891,14 @@ var SimAudioFacade = class {
   }
   async #dispatchAiAudioBlob(blob) {
     if (!this.#opts.onAudioClip) return;
-    if (blob.size < 256) return;
+    if (blob.size < 256) {
+      this.#opts.onNotice("No speech detected \u2014 transmission not sent", "info");
+      return;
+    }
     try {
-      const { base64, durationSec } = await blobToWavBase64(blob);
-      if (durationSec < 0.2) {
+      const { base64, durationSec, maxFrameRms } = await blobToWavBase64(blob);
+      if (durationSec < 0.2 || maxFrameRms < MIN_SPEECH_FRAME_RMS) {
+        this.#opts.onNotice("No speech detected \u2014 transmission not sent", "info");
         return;
       }
       this.#opts.onAudioClip(base64, "wav");
@@ -836,6 +1074,7 @@ var ConfigStore = class {
       voiceModel: this.#defaults.defaultVoiceModel,
       sttEngine: this.#defaults.aiBackend?.audioCapable ? "ai-audio" : "browser",
       pttReleaseDelayMs: normalizePttReleaseDelayMs(this.#defaults.pttReleaseDelayMs, DEFAULT_PTT_RELEASE_DELAY_MS),
+      advancedConversationTracking: false,
       theme: "dark",
       showSpeedVector: true,
       showDescriptions: true,
@@ -859,6 +1098,7 @@ var ConfigStore = class {
         voiceModel: typeof parsed.voiceModel === "string" && parsed.voiceModel.length > 0 ? parsed.voiceModel : base.voiceModel,
         sttEngine: parseSttEngine(parsed.sttEngine, base.sttEngine),
         pttReleaseDelayMs: normalizePttReleaseDelayMs(parsed.pttReleaseDelayMs, base.pttReleaseDelayMs),
+        advancedConversationTracking: typeof parsed.advancedConversationTracking === "boolean" ? parsed.advancedConversationTracking : base.advancedConversationTracking,
         theme: parseTheme(parsed.theme, base.theme),
         showSpeedVector: typeof parsed.showSpeedVector === "boolean" ? parsed.showSpeedVector : base.showSpeedVector,
         showDescriptions: typeof parsed.showDescriptions === "boolean" ? parsed.showDescriptions : base.showDescriptions,
@@ -3536,11 +3776,15 @@ async function bootstrap() {
     onSubmitCommand: (text) => {
       if (!wsClient.isOpen) return;
       messageLine.show(`ATC: ${text}`, "info");
-      wsClient.sendClearance(text, "text", supervisorUi.selectedVoiceModel);
+      if (wsClient.sendClearance(text, "text", supervisorUi.selectedVoiceModel)) {
+        conversationTracker.noteClearanceSent();
+      }
     }
   });
   const sttSelect = requireElement("stt-select");
   const pttDelayInput = requireElement("ptt-delay-input");
+  const convTrackingBtn = requireElement("btn-conv-tracking");
+  const convDeferredBadge = requireElement("conv-deferred-badge");
   const aiStatusBadge = requireElement("ai-status-badge");
   const aiStatusText = requireElement("ai-status-text");
   let aiBackend = defaults.aiBackend ?? {
@@ -3594,16 +3838,55 @@ async function bootstrap() {
     syncAiAndSttUi();
     messageLine.show(effective === "ai-audio" ? `PTT STT switched to AI Audio (${aiBackend.model ?? "Ollama"})` : "PTT STT switched to Browser SpeechRecognition", "info");
   });
+  function deliverVoiceReadback(msg) {
+    const prefix = msg.payload.callsign ? `[${msg.payload.callsign}] ` : "";
+    const heard = msg.payload.transcript ? `"${msg.payload.transcript}" \u2192 ` : "";
+    messageLine.show(`${heard}${prefix}${msg.payload.pilotText}`, msg.payload.accepted ? "pilot" : "warn");
+    simAudio.speak(msg.payload.pilotText);
+  }
+  function syncConvTrackingUi(deferredCount) {
+    const enabled = configStore.get().advancedConversationTracking;
+    convTrackingBtn.setAttribute("aria-checked", String(enabled));
+    if (deferredCount > 0) {
+      convDeferredBadge.textContent = `${deferredCount} held`;
+      convDeferredBadge.hidden = false;
+    } else {
+      convDeferredBadge.textContent = "";
+      convDeferredBadge.hidden = true;
+    }
+  }
+  const conversationTracker = new ConversationTracker({
+    enabled: configStore.get().advancedConversationTracking,
+    onDeliverCheckin: (msg) => {
+      deliverVoiceReadback(msg);
+    },
+    onDeferredCountChange: (count) => {
+      syncConvTrackingUi(count);
+    }
+  });
+  syncConvTrackingUi(0);
+  convTrackingBtn.addEventListener("click", () => {
+    const next = !configStore.get().advancedConversationTracking;
+    configStore.update({
+      advancedConversationTracking: next
+    });
+    conversationTracker.setEnabled(next);
+    syncConvTrackingUi(conversationTracker.deferredCount);
+    convTrackingBtn.blur();
+    messageLine.show(`Advanced client side conversation tracking: ${next ? "ON" : "OFF"}`, "info");
+  });
   const simAudio = new SimAudioFacade({
     voiceModel: configStore.get().voiceModel,
     sttEngine: activeSttEngine,
     pttReleaseDelayMs: configStore.get().pttReleaseDelayMs,
     onPttStateChange: (active) => {
       pttActive = active;
+      conversationTracker.setPttActive(active);
       redrawDynamic();
     },
     onTtsStateChange: (active) => {
       ttsActive = active;
+      conversationTracker.setTtsActive(active);
       redrawDynamic();
     },
     onRecordingAvailable: (available) => {
@@ -3613,12 +3896,16 @@ async function bootstrap() {
     onTranscript: (transcript) => {
       if (simState !== "running" || !wsClient.isOpen) return;
       messageLine.show(`ATC (Voice): ${transcript}`, "info");
-      wsClient.sendClearance(transcript, "speech", supervisorUi.selectedVoiceModel);
+      if (wsClient.sendClearance(transcript, "speech", supervisorUi.selectedVoiceModel)) {
+        conversationTracker.noteClearanceSent();
+      }
     },
     onAudioClip: (audioBase64, format) => {
       if (simState !== "running" || !wsClient.isOpen) return;
       messageLine.show(`ATC (${aiBackend.model ?? "AI Audio"}): Transcribing\u2026`, "info");
-      wsClient.sendAudioClearance(audioBase64, format, supervisorUi.selectedVoiceModel);
+      if (wsClient.sendAudioClearance(audioBase64, format, supervisorUi.selectedVoiceModel)) {
+        conversationTracker.noteClearanceSent();
+      }
     },
     onNotice: (text, level) => {
       messageLine.show(text, level);
@@ -3716,6 +4003,7 @@ async function bootstrap() {
     }
   }
   function handleDisconnectCleanup(notice) {
+    conversationTracker.resetSession();
     simAudio.dispose();
     simState = "disconnected";
     exercises = [];
@@ -3778,25 +4066,31 @@ async function bootstrap() {
         simSpeed = msg.payload.speed;
         supervisorUi.setSpeed(simSpeed);
         if (simState === "loading") {
+          conversationTracker.resetSession();
           bannerText = msg.payload.message ?? "Loading exercise...";
         } else if (simState === "ready") {
+          conversationTracker.setSimRunning(false);
           bannerText = msg.payload.message ?? "Exercise loaded \u2014 ready";
           messageLine.show(bannerText, "info");
           if (prevState === "loading") {
             simAudio.playReadyChime();
           }
         } else if (simState === "running") {
+          conversationTracker.setSimRunning(true);
           bannerText = null;
         } else if (simState === "paused") {
+          conversationTracker.setSimRunning(false);
           simAudio.stopAll();
           bannerText = "PAUSED";
           messageLine.show("Simulation paused", "warn");
         } else if (simState === "terminated") {
+          conversationTracker.resetSession();
           simAudio.stopAll();
           clearDynamicState();
           bannerText = null;
           messageLine.show("Exercise terminated", "info");
         } else if (simState === "connected") {
+          conversationTracker.resetSession();
           bannerText = null;
         }
         syncSupervisorUi();
@@ -3810,10 +4104,9 @@ async function bootstrap() {
         break;
       }
       case "voice:readback": {
-        const prefix = msg.payload.callsign ? `[${msg.payload.callsign}] ` : "";
-        const heard = msg.payload.transcript ? `"${msg.payload.transcript}" \u2192 ` : "";
-        messageLine.show(`${heard}${prefix}${msg.payload.pilotText}`, msg.payload.accepted ? "pilot" : "warn");
-        simAudio.speak(msg.payload.pilotText);
+        if (conversationTracker.handleReadback(msg)) {
+          deliverVoiceReadback(msg);
+        }
         break;
       }
       case "sim:notice": {
@@ -4038,6 +4331,7 @@ async function bootstrap() {
     simAudio.stopPtt();
   });
   globalThis.addEventListener("beforeunload", () => {
+    conversationTracker.dispose();
     simAudio.dispose();
   });
   applyTheme(configStore.get().theme);

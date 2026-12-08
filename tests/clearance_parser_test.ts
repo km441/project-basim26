@@ -41,6 +41,16 @@ Deno.test("Clearance parser: spoken ICAO altitude, heading, direct-to-fix, and s
   assertEquals(hdg.targetHeadingDeg, 210);
   assertEquals(hdg.turnDirection, "left");
 
+  // Hyphenated leading-zero heading ("zero-three-zero" -> 30)
+  const hdgZero = parseAtcClearance(
+    "Air Berlin eight one one three turn right heading zero-three-zero",
+    ACTIVE_CALLSIGNS,
+  );
+  assertExists(hdgZero);
+  assertEquals(hdgZero.callsign, "BER8113");
+  assertEquals(hdgZero.targetHeadingDeg, 30);
+  assertEquals(hdgZero.turnDirection, "right");
+
   // Direct to spoken fix name -> ICAO fix ID
   const dct = parseAtcClearance(
     "Air Berlin eight one one three proceed direct Spessart",

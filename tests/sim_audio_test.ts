@@ -318,3 +318,86 @@ Deno.test("SimAudioFacade: stopAll cancels pending release delay timer and stops
     audio.dispose();
   });
 });
+
+Deno.test("SimAudioFacade: client silence gate drops silent AI Audio clips with a notice and forwards speech clips", async () => {
+  await withMockAudioGlobals(async () => {
+    const g = globalThis as Record<string, unknown>;
+    const origAudioContext = g.AudioContext;
+
+    // Control decoded PCM samples returned by mock AudioContext
+    let nextPcm = new Float32Array(16_000); // 1s silence
+    class FakeAudioContext {
+      decodeAudioData(): Promise<{
+        numberOfChannels: number;
+        length: number;
+        sampleRate: number;
+        duration: number;
+        getChannelData: (ch: number) => Float32Array;
+      }> {
+        const buf = nextPcm;
+        return Promise.resolve({
+          numberOfChannels: 1,
+          length: buf.length,
+          sampleRate: 16_000,
+          duration: buf.length / 16_000,
+          getChannelData: () => buf,
+        });
+      }
+      close(): Promise<void> {
+        return Promise.resolve();
+      }
+    }
+    g.AudioContext = FakeAudioContext;
+
+    try {
+      const clips: string[] = [];
+      const notices: { text: string; level: string }[] = [];
+
+      const audio = new SimAudioFacade({
+        voiceModel: "en-US",
+        sttEngine: "ai-audio",
+        pttReleaseDelayMs: 0,
+        onPttStateChange: () => {},
+        onTtsStateChange: () => {},
+        onRecordingAvailable: () => {},
+        onTranscript: () => {},
+        onAudioClip: (b64) => clips.push(b64),
+        onNotice: (text, level) => notices.push({ text, level }),
+      });
+
+      // 1. Silent clip -> dropped locally with brief notice, nothing sent to backend
+      assertEquals(audio.startPtt(), true);
+      await flushMicrotasks();
+      audio.stopPtt();
+      await delay(15);
+
+      assertEquals(clips.length, 0);
+      assertEquals(notices.length, 1);
+      assertEquals(
+        notices[0].text,
+        "No speech detected — transmission not sent",
+      );
+
+      // 2. Spoken clip -> passes silence gate and invokes onAudioClip
+      nextPcm = new Float32Array(16_000);
+      for (let i = 2000; i < 6000; i++) {
+        nextPcm[i] = Math.sin((2 * Math.PI * 440 * i) / 16_000) * 0.15;
+      }
+      assertEquals(audio.startPtt(), true);
+      await flushMicrotasks();
+      audio.stopPtt();
+      await delay(15);
+
+      assertEquals(clips.length, 1);
+      assertEquals(notices.length, 1);
+
+      audio.dispose();
+    } finally {
+      if (origAudioContext === undefined) {
+        delete g.AudioContext;
+      } else {
+        g.AudioContext = origAudioContext;
+      }
+    }
+  });
+});

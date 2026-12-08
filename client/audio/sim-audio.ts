@@ -3,7 +3,7 @@ import {
   normalizePttReleaseDelayMs,
   type SttEngine,
 } from "../../shared/types.ts";
-import { blobToWavBase64 } from "./wav-encoder.ts";
+import { blobToWavBase64, MIN_SPEECH_FRAME_RMS } from "./wav-encoder.ts";
 
 /**
  * Browser-native Voice, Speech & Audio Subsystem (Thesis Ch. 6.3, 10.8, 11.4, Fig. 36;
@@ -736,10 +736,20 @@ export class SimAudioFacade {
 
   async #dispatchAiAudioBlob(blob: Blob): Promise<void> {
     if (!this.#opts.onAudioClip) return;
-    if (blob.size < 256) return;
+    if (blob.size < 256) {
+      this.#opts.onNotice(
+        "No speech detected — transmission not sent",
+        "info",
+      );
+      return;
+    }
     try {
-      const { base64, durationSec } = await blobToWavBase64(blob);
-      if (durationSec < 0.2) {
+      const { base64, durationSec, maxFrameRms } = await blobToWavBase64(blob);
+      if (durationSec < 0.2 || maxFrameRms < MIN_SPEECH_FRAME_RMS) {
+        this.#opts.onNotice(
+          "No speech detected — transmission not sent",
+          "info",
+        );
         return;
       }
       this.#opts.onAudioClip(base64, "wav");

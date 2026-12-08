@@ -193,11 +193,13 @@ Deno.test("ConfigStore: persists theme, layers, and viewport cleanly without clo
   assertEquals(store.get().theme, "dark");
   assertEquals(store.get().showDescriptions, true);
   assertEquals(store.get().pttReleaseDelayMs, 100);
+  assertEquals(store.get().advancedConversationTracking, false);
 
   store.update({
     theme: "daylight",
     showDescriptions: false,
     pttReleaseDelayMs: 250,
+    advancedConversationTracking: true,
   });
   store.setViewport("langen-training", {
     centerX: 1200,
@@ -215,6 +217,7 @@ Deno.test("ConfigStore: persists theme, layers, and viewport cleanly without clo
   assertEquals(reloaded.get().theme, "daylight");
   assertEquals(reloaded.get().showDescriptions, false);
   assertEquals(reloaded.get().pttReleaseDelayMs, 250);
+  assertEquals(reloaded.get().advancedConversationTracking, true);
   assertEquals(reloaded.getMapConfig("langen-training")?.visibleLayers, [
     "BASIC",
     "CTR",
@@ -236,4 +239,5 @@ Deno.test("ConfigStore: persists theme, layers, and viewport cleanly without clo
   const recovered = new ConfigStore(DEFAULT_SERVER_DEFAULTS, storage);
   assertEquals(recovered.get().theme, "dark");
   assertEquals(recovered.get().pttReleaseDelayMs, 100);
+  assertEquals(recovered.get().advancedConversationTracking, false);
 });

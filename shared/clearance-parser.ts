@@ -155,11 +155,13 @@ const INSTRUCTION_KEYWORDS: ReadonlySet<string> = new Set([
 ]);
 
 function tokenize(raw: string): string[] {
-  // Normalize punctuation, keep hyphen inside "x-ray" -> "xray"
+  // Normalize punctuation, keep hyphen inside "x-ray" -> "xray", then split remaining hyphens
+  // so spoken digit sequences like "zero-three-zero" tokenize cleanly.
   const normalized = raw
     .toLowerCase()
     .replaceAll("x-ray", "xray")
     .replaceAll("x ray", "xray")
+    .replaceAll("-", " ")
     .replace(/[,;:.!?]+/g, " ")
     .trim();
   if (!normalized) return [];

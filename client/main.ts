@@ -1,4 +1,7 @@
-import type { ServerMessage } from "../shared/protocol.ts";
+import type {
+  ServerMessage,
+  VoiceReadbackMessage,
+} from "../shared/protocol.ts";
 import type { StereographicProjection } from "../shared/projection/stereographic.ts";
 import {
   type AiBackendInfo,
@@ -12,6 +15,7 @@ import {
   type SttEngine,
   type ThemeMode,
 } from "../shared/types.ts";
+import { ConversationTracker } from "./audio/conversation-tracker.ts";
 import { SimAudioFacade } from "./audio/sim-audio.ts";
 import { ConfigStore, DEFAULT_SERVER_DEFAULTS } from "./config/config-store.ts";
 import { parseRadarMapXml } from "./map/xml-map-parser.ts";
@@ -227,12 +231,20 @@ async function bootstrap(): Promise<void> {
     onSubmitCommand: (text) => {
       if (!wsClient.isOpen) return;
       messageLine.show(`ATC: ${text}`, "info");
-      wsClient.sendClearance(text, "text", supervisorUi.selectedVoiceModel);
+      if (
+        wsClient.sendClearance(text, "text", supervisorUi.selectedVoiceModel)
+      ) {
+        conversationTracker.noteClearanceSent();
+      }
     },
   });
 
   const sttSelect = requireElement<HTMLSelectElement>("stt-select");
   const pttDelayInput = requireElement<HTMLInputElement>("ptt-delay-input");
+  const convTrackingBtn = requireElement<HTMLButtonElement>(
+    "btn-conv-tracking",
+  );
+  const convDeferredBadge = requireElement<HTMLElement>("conv-deferred-badge");
   const aiStatusBadge = requireElement<HTMLElement>("ai-status-badge");
   const aiStatusText = requireElement<HTMLElement>("ai-status-text");
 
@@ -311,16 +323,68 @@ async function bootstrap(): Promise<void> {
     );
   });
 
+  function deliverVoiceReadback(msg: VoiceReadbackMessage): void {
+    const prefix = msg.payload.callsign ? `[${msg.payload.callsign}] ` : "";
+    const heard = msg.payload.transcript
+      ? `"${msg.payload.transcript}" → `
+      : "";
+    messageLine.show(
+      `${heard}${prefix}${msg.payload.pilotText}`,
+      msg.payload.accepted ? "pilot" : "warn",
+    );
+
+    // Speak pilot check-ins & readbacks via TTS (locks PTT while speaking, Req. 15, 35)
+    simAudio.speak(msg.payload.pilotText);
+  }
+
+  function syncConvTrackingUi(deferredCount: number): void {
+    const enabled = configStore.get().advancedConversationTracking;
+    convTrackingBtn.setAttribute("aria-checked", String(enabled));
+    if (deferredCount > 0) {
+      convDeferredBadge.textContent = `${deferredCount} held`;
+      convDeferredBadge.hidden = false;
+    } else {
+      convDeferredBadge.textContent = "";
+      convDeferredBadge.hidden = true;
+    }
+  }
+
+  const conversationTracker = new ConversationTracker({
+    enabled: configStore.get().advancedConversationTracking,
+    onDeliverCheckin: (msg) => {
+      deliverVoiceReadback(msg);
+    },
+    onDeferredCountChange: (count) => {
+      syncConvTrackingUi(count);
+    },
+  });
+
+  syncConvTrackingUi(0);
+
+  convTrackingBtn.addEventListener("click", () => {
+    const next = !configStore.get().advancedConversationTracking;
+    configStore.update({ advancedConversationTracking: next });
+    conversationTracker.setEnabled(next);
+    syncConvTrackingUi(conversationTracker.deferredCount);
+    convTrackingBtn.blur();
+    messageLine.show(
+      `Advanced client side conversation tracking: ${next ? "ON" : "OFF"}`,
+      "info",
+    );
+  });
+
   const simAudio = new SimAudioFacade({
     voiceModel: configStore.get().voiceModel,
     sttEngine: activeSttEngine,
     pttReleaseDelayMs: configStore.get().pttReleaseDelayMs,
     onPttStateChange: (active) => {
       pttActive = active;
+      conversationTracker.setPttActive(active);
       redrawDynamic();
     },
     onTtsStateChange: (active) => {
       ttsActive = active;
+      conversationTracker.setTtsActive(active);
       redrawDynamic();
     },
     onRecordingAvailable: (available) => {
@@ -330,11 +394,15 @@ async function bootstrap(): Promise<void> {
     onTranscript: (transcript) => {
       if (simState !== "running" || !wsClient.isOpen) return;
       messageLine.show(`ATC (Voice): ${transcript}`, "info");
-      wsClient.sendClearance(
-        transcript,
-        "speech",
-        supervisorUi.selectedVoiceModel,
-      );
+      if (
+        wsClient.sendClearance(
+          transcript,
+          "speech",
+          supervisorUi.selectedVoiceModel,
+        )
+      ) {
+        conversationTracker.noteClearanceSent();
+      }
     },
     onAudioClip: (audioBase64, format) => {
       if (simState !== "running" || !wsClient.isOpen) return;
@@ -342,11 +410,15 @@ async function bootstrap(): Promise<void> {
         `ATC (${aiBackend.model ?? "AI Audio"}): Transcribing…`,
         "info",
       );
-      wsClient.sendAudioClearance(
-        audioBase64,
-        format,
-        supervisorUi.selectedVoiceModel,
-      );
+      if (
+        wsClient.sendAudioClearance(
+          audioBase64,
+          format,
+          supervisorUi.selectedVoiceModel,
+        )
+      ) {
+        conversationTracker.noteClearanceSent();
+      }
     },
     onNotice: (text, level) => {
       messageLine.show(text, level);
@@ -474,6 +546,7 @@ async function bootstrap(): Promise<void> {
   }
 
   function handleDisconnectCleanup(notice?: string): void {
+    conversationTracker.resetSession();
     simAudio.dispose();
     simState = "disconnected";
     exercises = [];
@@ -540,25 +613,31 @@ async function bootstrap(): Promise<void> {
         supervisorUi.setSpeed(simSpeed);
 
         if (simState === "loading") {
+          conversationTracker.resetSession();
           bannerText = msg.payload.message ?? "Loading exercise...";
         } else if (simState === "ready") {
+          conversationTracker.setSimRunning(false);
           bannerText = msg.payload.message ?? "Exercise loaded — ready";
           messageLine.show(bannerText, "info");
           if (prevState === "loading") {
             simAudio.playReadyChime();
           }
         } else if (simState === "running") {
+          conversationTracker.setSimRunning(true);
           bannerText = null;
         } else if (simState === "paused") {
+          conversationTracker.setSimRunning(false);
           simAudio.stopAll();
           bannerText = "PAUSED";
           messageLine.show("Simulation paused", "warn");
         } else if (simState === "terminated") {
+          conversationTracker.resetSession();
           simAudio.stopAll();
           clearDynamicState();
           bannerText = null;
           messageLine.show("Exercise terminated", "info");
         } else if (simState === "connected") {
+          conversationTracker.resetSession();
           bannerText = null;
         }
 
@@ -575,17 +654,9 @@ async function bootstrap(): Promise<void> {
       }
 
       case "voice:readback": {
-        const prefix = msg.payload.callsign ? `[${msg.payload.callsign}] ` : "";
-        const heard = msg.payload.transcript
-          ? `"${msg.payload.transcript}" → `
-          : "";
-        messageLine.show(
-          `${heard}${prefix}${msg.payload.pilotText}`,
-          msg.payload.accepted ? "pilot" : "warn",
-        );
-
-        // Speak pilot check-ins & readbacks via TTS (locks PTT while speaking, Req. 15, 35)
-        simAudio.speak(msg.payload.pilotText);
+        if (conversationTracker.handleReadback(msg)) {
+          deliverVoiceReadback(msg);
+        }
         break;
       }
 
@@ -824,6 +895,7 @@ async function bootstrap(): Promise<void> {
   });
 
   globalThis.addEventListener("beforeunload", () => {
+    conversationTracker.dispose();
     simAudio.dispose();
   });
 

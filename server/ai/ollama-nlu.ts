@@ -135,40 +135,71 @@ const AUDIO_CLEARANCE_JSON_SCHEMA = {
   required: ["transcript", "recognized", "callsign"],
 } as const;
 
-const BASE_SYSTEM_PROMPT =
-  `You are an ICAO Doc 4444 / Doc 9432 compliant pseudo-pilot for Langen Radar (EDGG) training an Air Traffic Control (ATC) student.
-Evaluate the student controller's voice transcript or text clearance and return a single JSON object matching the schema.
-
-Rules:
-1. Callsign matching: Match callsign strictly to one of the ACTIVE AIRCRAFT. Forgive browser speech-to-text (STT) homophones (e.g. "Air France 3 24"->AFR324, "Lufthansa"->DLH, "Speedbird"/"British Airways"->BAW, "Air Berlin"->BER, "Swiss"->SWR, "Austrian"->AUA, "KLM"->KLM, "LOT"->LOT).
-2. Extract ONLY instructions explicitly spoken by the controller. NEVER invent, guess, or copy an aircraft's current state (FL, heading, speed, or any waypoint) into output fields. Leave every unmentioned field strictly null.
-   - Radar identification: When the student says "<callsign> identified" or "<callsign> radar contact", set identified=true and recognized=true, and keep all other instruction fields null unless explicitly spoken.
-   - Radio / comm check: When the student says "<callsign> radio check", "<callsign> comm check", or "<callsign> how do you read", set radioCheck=true and recognized=true.
-3. Initial contact rule: For an aircraft with status "awaiting identification", initial contact is NOT done yet. ONLY accept radar identification ("identified" / "radar contact") or "radio check". Do NOT accept flight level, heading, direct-fix, or speed clearances before initial contact is completed — if the student issues a clearance before identification, set recognized=false, keep callsign, and set pilotReply to "<spokenCallsign>, confirm identified?".
-4. Forgive aviation STT number/waypoint homophones using sector context (only when the controller actually spoke a clearance):
+const BASE_SYSTEM_PROMPT_TEXT_RULE4 =
+  `4. Forgive aviation STT number/waypoint homophones using sector context ONLY when an explicit clearance keyword is present:
    - "to 80"/"to eighty" -> 280, "to 40" -> 240, "tree" -> 3, "niner" -> 9, "one eighty" -> 180.
    - If the student says "climb" for an aircraft at FL240 and STT says "to 80", interpret as targetFlightLevel 280 (STT dropped "two").
    - targetFlightLevel must be a flight level integer (0..600), NOT feet (e.g. 280 for FL280, 90 for FL090).
    - directFix must be an exact fix ID from ACTIVE FIXES (forgive STT homophones like "special"/"spessart"->PSA, "king"/"koenig"->KNG, "taunus"->TAU, "gedern"->GED, "ried"->RID, "metro"->MTR, "charlie"->CHA, "dinkelsbuhl"->DKB).
-   - targetHeadingDeg: integer 1..360 with turnDirection "left", "right", or "shortest".
-   - targetSpeedKt: integer 120..600 knots.
+   - targetHeadingDeg: integer 1..360 with turnDirection "left", "right", or "shortest" (leading-zero headings: "zero three zero" -> 30, "zero niner zero" -> 90; listen/read carefully for a leading "zero").
+   - targetSpeedKt: integer 120..600 knots.`;
+
+const BASE_SYSTEM_PROMPT_AUDIO_RULE4 =
+  `4. Strict audio transcription & conservative extraction:
+   - Write ONLY the verbatim words you actually hear in "transcript". If the clip is silence, static, mic noise, or unintelligible, set "transcript" to "" and recognized=false.
+   - Do NOT guess or invent clearances from ACTIVE AIRCRAFT or ACTIVE FIXES when audio is unclear, mumbled, or clipped — always prefer recognized=false with "say again".
+   - targetFlightLevel must be a flight level integer (0..600), NOT feet (e.g. 280 for FL280, 90 for FL090).
+   - directFix must be an exact fix ID from ACTIVE FIXES only when that waypoint/direct instruction was clearly spoken.
+   - targetHeadingDeg: integer 1..360 with turnDirection "left", "right", or "shortest" (leading-zero headings: "zero three zero" -> 30, "zero niner zero" -> 90; listen/read carefully for a leading "zero").
+   - targetSpeedKt: integer 120..600 knots.`;
+
+function buildBaseSystemPrompt(inputKind: "text" | "audio"): string {
+  const rule4 = inputKind === "audio"
+    ? BASE_SYSTEM_PROMPT_AUDIO_RULE4
+    : BASE_SYSTEM_PROMPT_TEXT_RULE4;
+
+  return `You are an ICAO Doc 4444 / Doc 9432 compliant pseudo-pilot for Langen Radar (EDGG) training an Air Traffic Control (ATC) student.
+Evaluate the student controller's voice transcript or text clearance and return a single JSON object matching the schema.
+
+Rules:
+1. Callsign matching: Match callsign strictly to one of the ACTIVE AIRCRAFT. Forgive minor aviation pronunciation/STT variants (e.g. "Air France 3 24"->AFR324, "Lufthansa"->DLH, "Speedbird"/"British Airways"->BAW, "Air Berlin"->BER, "Swiss"->SWR, "Austrian"->AUA, "KLM"->KLM, "LOT"->LOT), but NEVER guess a callsign if none was clearly spoken.
+2. When in doubt, DO NOT guess or hallucinate a clearance. Extract ONLY instructions explicitly spoken by the controller. NEVER invent, guess, or copy an aircraft's current state (FL, heading, speed, or any waypoint) into output fields. Leave every unmentioned field strictly null.
+   - If no clear clearance instruction was detected, set recognized=false, leave all instruction fields null, and ask to say again ("<spokenCallsign>, say again" if the callsign was clearly heard, or "Station calling Langen Radar, say again" if not).
+   - Radar identification: When the student says "<callsign> identified" or "<callsign> radar contact", set identified=true and recognized=true, and keep all other instruction fields null unless explicitly spoken.
+   - Radio / comm check: When the student says "<callsign> radio check", "<callsign> comm check", or "<callsign> how do you read", set radioCheck=true and recognized=true.
+3. Initial contact rule: For an aircraft with status "awaiting identification", initial contact is NOT done yet. ONLY accept radar identification ("identified" / "radar contact") or "radio check". Do NOT accept flight level, heading, direct-fix, or speed clearances before initial contact is completed — if the student issues a clearance before identification, set recognized=false, keep callsign, and set pilotReply to "<spokenCallsign>, confirm identified?".
+${rule4}
 5. Catch genuine ATC student logic mistakes as a realistic pseudo-pilot:
    - Climb/descend contradiction: If the student explicitly orders "climb" to a flight level clearly BELOW current FL (e.g. aircraft at FL240 ordered "climb flight level one eight zero"), OR "descend" to a level clearly ABOVE current FL (e.g. aircraft at FL240 ordered "descend flight level three zero zero"), do NOT accept it. Set recognized=false, keep the matched callsign, and set pilotReply to a concise ICAO query ending with the aircraft's spokenCallsign (e.g. "Negative, we are at flight level two four zero, confirm descend flight level one eight zero, Air France three two four?").
    - Incomplete clearance: If an active aircraft is addressed with a missing parameter (e.g. "turn left" with no heading, "climb" with no level, "proceed direct" with no fix), set recognized=false, keep callsign, and set pilotReply to a brief ICAO query (e.g. "Say heading, Lufthansa one five x-ray").
-   - Unknown or missing callsign: Set recognized=false, callsign=null, pilotReply="Station calling Langen Radar, say again".
+   - Hesitant / partial / unclear transmission with known callsign (e.g. "<callsign>, uh..."): Set recognized=false, keep callsign, leave all instruction fields null, and set pilotReply="<spokenCallsign>, say again".
+   - Unknown, missing, or unintelligible callsign / noise / silence: Set recognized=false, callsign=null, leave all instruction fields null, and set pilotReply="Station calling Langen Radar, say again".
 6. When recognized=true, set pilotReply=null (the simulator generates the exact readback).
 
 Example (standalone radar identification — NO other instructions):
 Input: "Lufthansa one five x-ray identified" (DLH15X, status: awaiting identification)
 Output: {"recognized":true,"callsign":"DLH15X","identified":true,"radioCheck":null,"targetFlightLevel":null,"targetHeadingDeg":null,"turnDirection":null,"directFix":null,"targetSpeedKt":null,"pilotReply":null}
 
-Example (accepted clearance with STT repair after identification):
-Input: "Air France 3 24 direct special climb flight level to 80" (AFR324 at FL240, status: identified, PSA=SPESSART)
+Example (accepted clearance after identification):
+Input: "Air France three two four direct Spessart climb flight level two eight zero" (AFR324 at FL240, status: identified, PSA=SPESSART)
 Output: {"recognized":true,"callsign":"AFR324","identified":null,"radioCheck":null,"targetFlightLevel":280,"targetHeadingDeg":null,"turnDirection":null,"directFix":"PSA","targetSpeedKt":null,"pilotReply":null}
+
+Example (leading-zero heading turn):
+Input: "Air Berlin eight one one three turn right heading zero three zero" (BER8113 at FL350, status: identified)
+Output: {"recognized":true,"callsign":"BER8113","identified":null,"radioCheck":null,"targetFlightLevel":null,"targetHeadingDeg":30,"turnDirection":"right","directFix":null,"targetSpeedKt":null,"pilotReply":null}
+
+Example (hesitant / partial call with no clear instruction — DO NOT hallucinate):
+Input: "Air France three two four, uh..." (AFR324 at FL240, status: identified)
+Output: {"recognized":false,"callsign":"AFR324","identified":null,"radioCheck":null,"targetFlightLevel":null,"targetHeadingDeg":null,"turnDirection":null,"directFix":null,"targetSpeedKt":null,"pilotReply":"Air France three two four, say again"}
+
+Example (unclear / noise / no callsign — DO NOT hallucinate):
+Input: "uh... standby..."
+Output: {"recognized":false,"callsign":null,"identified":null,"radioCheck":null,"targetFlightLevel":null,"targetHeadingDeg":null,"turnDirection":null,"directFix":null,"targetSpeedKt":null,"pilotReply":"Station calling Langen Radar, say again"}
 
 Example (climb/descend contradiction):
 Input: "Air France three two four climb flight level one eight zero" (AFR324 at FL240, status: identified)
 Output: {"recognized":false,"callsign":"AFR324","identified":null,"radioCheck":null,"targetFlightLevel":null,"targetHeadingDeg":null,"turnDirection":null,"directFix":null,"targetSpeedKt":null,"pilotReply":"Negative, we are at flight level two four zero, confirm descend flight level one eight zero, Air France three two four?"}`;
+}
 
 const STRICT_ICAO_ADDENDUM = `
 
@@ -179,10 +210,12 @@ You are evaluating an ATC student on strict ICAO Doc 4444 / Doc 9432 radio phras
 - When rejecting for non-standard phraseology, set recognized=false, set callsign to the matched aircraft, and set pilotReply to a concise ICAO pseudo-pilot query asking the student to restate with standard phraseology (e.g. "Say again using standard phraseology, confirm climb flight level two eight zero, Air France three two four?").
 - Still forgive genuine STT homophones (e.g. "special" for Spessart, "to 80" for two eight zero, "tree"/"niner") whenever standard ICAO structure ("climb flight level", "turn left heading", "proceed direct", "reduce speed") is present.`;
 
-export function buildSystemPrompt(strictIcao: boolean): string {
-  return strictIcao
-    ? `${BASE_SYSTEM_PROMPT}${STRICT_ICAO_ADDENDUM}`
-    : BASE_SYSTEM_PROMPT;
+export function buildSystemPrompt(
+  strictIcao: boolean,
+  inputKind: "text" | "audio" = "text",
+): string {
+  const base = buildBaseSystemPrompt(inputKind);
+  return strictIcao ? `${base}${STRICT_ICAO_ADDENDUM}` : base;
 }
 
 function readEnvSafe(name: string): string | undefined {
@@ -388,14 +421,15 @@ function buildSectorPromptBlock(
   aircraft: readonly AircraftState[],
   fixes: readonly MapFixElement[],
 ): string {
+  // Include only state required by rules (callsign, current FL for climb/descend
+  // checks, and identification status). Omit current heading, speed, and type to
+  // avoid numeric anchoring (e.g. HDG328 biasing "zero three zero" toward 330).
   const aircraftLines = aircraft.map((ac) => {
     const fl = `FL${String(Math.round(ac.flightLevel)).padStart(3, "0")}`;
-    const hdg = `HDG${String(Math.round(ac.headingDeg)).padStart(3, "0")}`;
-    const spd = `${Math.round(ac.groundSpeedKt)}kt`;
     const status = ac.identified === false
       ? "awaiting identification"
       : "identified";
-    return `- ${ac.callsign} (spoken: "${ac.spokenCallsign}", ${ac.type}, ${fl}, ${hdg}, ${spd}, status: ${status})`;
+    return `- ${ac.callsign} (spoken: "${ac.spokenCallsign}", ${fl}, status: ${status})`;
   });
 
   const fixList = fixes.map((f) => `${f.id} (${f.name})`).join(", ");
@@ -421,7 +455,7 @@ function buildAudioUserPrompt(ctx: AudioClearanceContext): string {
   return [
     buildSectorPromptBlock(ctx.aircraft, ctx.fixes),
     "",
-    "Listen to the attached ATC radio audio clip. Write the verbatim spoken transcript in 'transcript' (empty string if silence/noise), and extract the clearance JSON.",
+    "Listen to the attached ATC radio audio clip. Write ONLY the verbatim words you actually hear in 'transcript' (empty string if silence, background noise, or unintelligible). If no clear ATC clearance is spoken, set recognized=false, all instruction fields null, and ask to say again.",
   ].join("\n");
 }
 
@@ -521,13 +555,65 @@ function parseFiniteNumberField(val: unknown): number | undefined {
   return undefined;
 }
 
+const GROUND_IDENT_RE = /\b(ident(?:ified)?|radar(?:\s+contact)?)\b/i;
+const GROUND_RADIO_CHECK_RE =
+  /\b(radio|comm?|comcheck|commcheck|check|read(?:ability)?)\b/i;
+const GROUND_ALTITUDE_RE =
+  /\b(climb(?:ing)?|descend(?:ing)?|maintain(?:ing)?|flight|level|fl\d*|altitude|alt|thousand|hundred|feet|ft|up|down|drop|higher|lower)\b/i;
+const GROUND_HEADING_RE =
+  /\b(head(?:ing)?|hdg|turn(?:ing)?|left|right|fly(?:ing)?|degrees?|deg|vector|steer)\b/i;
+const GROUND_DIRECT_RE =
+  /\b(direct|dct|proceed|routing|route|waypoint|fix|track|via)\b/i;
+const GROUND_SPEED_RE =
+  /\b(speed|spd|knots?|kts?|reduce|increase|slow(?:er)?|fast(?:er)?|mach|accelerate|decelerate)\b/i;
+
+function normalizeForGrounding(raw: string): string {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function isDirectFixGrounded(
+  normalizedText: string,
+  fixId: string,
+  fixes: readonly MapFixElement[],
+): boolean {
+  if (GROUND_DIRECT_RE.test(normalizedText)) return true;
+  const fix = fixes.find((f) => f.id.toUpperCase() === fixId.toUpperCase());
+  const candidates = [
+    fixId,
+    ...(fix ? [fix.name] : []),
+  ].map((s) => normalizeForGrounding(s).trim()).filter((s) => s.length > 0);
+
+  for (const term of candidates) {
+    if (new RegExp(`\\b${escapeRegExp(term)}\\b`, "i").test(normalizedText)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Strictly validate and sanitize raw JSON returned by Ollama/Gemma 4 before it
  * can ever reach `KinematicExerciseSource.applyClearance`.
+ *
+ * Enforces:
+ * - Guard A: Audio clearances require a non-empty spoken transcript.
+ * - Guard B: Every extracted clearance field must be grounded by matching
+ *   instruction cues in the input/transcript text; ungrounded (hallucinated)
+ *   fields are stripped while any grounded part of the clearance is kept.
  */
 export function validateOllamaClearanceJson(
   rawJson: string,
-  ctx: Pick<ClearanceParseContext, "aircraft" | "fixes">,
+  ctx: Pick<ClearanceParseContext, "aircraft" | "fixes"> & {
+    readonly text?: string;
+    readonly requireTranscript?: boolean;
+  },
 ): ClearanceParseOutcome | null {
   let parsed: unknown;
   try {
@@ -564,6 +650,15 @@ export function validateOllamaClearanceJson(
         : {}),
       ...(reply !== undefined ? { pilotText: reply } : {}),
       ...(transcript !== undefined ? { transcript } : {}),
+      engine: "ollama",
+    };
+  }
+
+  // Guard A: In audio mode, never accept a clearance with an empty/missing transcript
+  if (ctx.requireTranscript && !transcript) {
+    return {
+      command: null,
+      pilotText: "Station calling Langen Radar, say again",
       engine: "ollama",
     };
   }
@@ -627,8 +722,39 @@ export function validateOllamaClearanceJson(
     }
   }
 
-  const identified = parsed.identified === true ? true : undefined;
-  const radioCheck = parsed.radioCheck === true ? true : undefined;
+  let identified = parsed.identified === true ? true : undefined;
+  let radioCheck = parsed.radioCheck === true ? true : undefined;
+
+  // Guard B: Strip any extracted field not grounded by an instruction cue in the
+  // transcript/input text, while keeping the grounded part(s) of the message.
+  const rawGroundingText = ctx.requireTranscript ? transcript : ctx.text;
+  if (
+    typeof rawGroundingText === "string" && rawGroundingText.trim().length > 0
+  ) {
+    const norm = normalizeForGrounding(rawGroundingText);
+    if (identified === true && !GROUND_IDENT_RE.test(norm)) {
+      identified = undefined;
+    }
+    if (radioCheck === true && !GROUND_RADIO_CHECK_RE.test(norm)) {
+      radioCheck = undefined;
+    }
+    if (targetFlightLevel !== undefined && !GROUND_ALTITUDE_RE.test(norm)) {
+      targetFlightLevel = undefined;
+    }
+    if (targetHeadingDeg !== undefined && !GROUND_HEADING_RE.test(norm)) {
+      targetHeadingDeg = undefined;
+      turnDirection = undefined;
+    }
+    if (
+      directFix !== undefined &&
+      !isDirectFixGrounded(norm, directFix, ctx.fixes)
+    ) {
+      directFix = undefined;
+    }
+    if (targetSpeedKt !== undefined && !GROUND_SPEED_RE.test(norm)) {
+      targetSpeedKt = undefined;
+    }
+  }
 
   const hasInstruction = identified === true ||
     radioCheck === true ||
@@ -819,7 +945,7 @@ export class OllamaClearanceNlu {
           signal: controller.signal,
           body: JSON.stringify({
             model: this.#config.model,
-            temperature: 0.1,
+            temperature: 0,
             reasoning_effort: "none",
             max_tokens: 180,
             response_format: {
@@ -833,7 +959,7 @@ export class OllamaClearanceNlu {
             messages: [
               {
                 role: "system",
-                content: buildSystemPrompt(this.#config.strictIcao),
+                content: buildSystemPrompt(this.#config.strictIcao, "audio"),
               },
               {
                 role: "user",
@@ -873,7 +999,11 @@ export class OllamaClearanceNlu {
         };
       }
 
-      const validated = validateOllamaClearanceJson(content, ctx);
+      const validated = validateOllamaClearanceJson(content, {
+        aircraft: ctx.aircraft,
+        fixes: ctx.fixes,
+        requireTranscript: true,
+      });
       if (!validated) {
         this.#onWarn?.("Ollama audio endpoint returned invalid JSON");
         return {
@@ -947,13 +1077,13 @@ export class OllamaClearanceNlu {
           keep_alive: OLLAMA_KEEP_ALIVE,
           format: CLEARANCE_JSON_SCHEMA,
           options: {
-            temperature: 0.1,
+            temperature: 0,
             num_predict: 128,
           },
           messages: [
             {
               role: "system",
-              content: buildSystemPrompt(this.#config.strictIcao),
+              content: buildSystemPrompt(this.#config.strictIcao, "text"),
             },
             { role: "user", content: buildUserPrompt(ctx) },
           ],
@@ -976,7 +1106,11 @@ export class OllamaClearanceNlu {
         return null;
       }
 
-      const validated = validateOllamaClearanceJson(content, ctx);
+      const validated = validateOllamaClearanceJson(content, {
+        aircraft: ctx.aircraft,
+        fixes: ctx.fixes,
+        text: ctx.text,
+      });
       if (!validated) {
         this.#onWarn?.(
           "Ollama NLU returned invalid JSON — falling back to deterministic parser",

@@ -199,6 +199,7 @@ export class ConfigStore {
         this.#defaults.pttReleaseDelayMs,
         DEFAULT_PTT_RELEASE_DELAY_MS,
       ),
+      advancedConversationTracking: false,
       theme: "dark",
       showSpeedVector: true,
       showDescriptions: true,
@@ -230,6 +231,10 @@ export class ConfigStore {
           parsed.pttReleaseDelayMs,
           base.pttReleaseDelayMs,
         ),
+        advancedConversationTracking:
+          typeof parsed.advancedConversationTracking === "boolean"
+            ? parsed.advancedConversationTracking
+            : base.advancedConversationTracking,
         theme: parseTheme(parsed.theme, base.theme),
         showSpeedVector: typeof parsed.showSpeedVector === "boolean"
           ? parsed.showSpeedVector

@@ -4,6 +4,50 @@
  */
 
 export const TARGET_AUDIO_SAMPLE_RATE = 16_000;
+export const SPEECH_FRAME_WINDOW_MS = 50;
+/** Minimum 50 ms frame RMS (-40 dBFS) required to treat a PTT clip as speech. */
+export const MIN_SPEECH_FRAME_RMS = 0.01;
+
+/**
+ * Compute the peak RMS energy across sliding windows (default 50 ms) of mono
+ * Float32 PCM samples. Unlike whole-clip RMS (which dilutes short utterances
+ * inside a longer PTT hold) or raw peak (which a single key click can spike),
+ * max-frame RMS reliably separates speech bursts from silence/hum.
+ */
+export function computeMaxFrameRms(
+  samples: Float32Array,
+  sampleRate: number,
+  windowMs = SPEECH_FRAME_WINDOW_MS,
+): number {
+  if (samples.length === 0 || sampleRate <= 0) return 0;
+  const windowSize = Math.max(1, Math.round((sampleRate * windowMs) / 1000));
+  if (samples.length <= windowSize) {
+    let sumSq = 0;
+    for (let i = 0; i < samples.length; i++) {
+      sumSq += samples[i] * samples[i];
+    }
+    return Math.sqrt(sumSq / samples.length);
+  }
+
+  let sumSq = 0;
+  for (let i = 0; i < windowSize; i++) {
+    sumSq += samples[i] * samples[i];
+  }
+  let maxMeanSq = sumSq / windowSize;
+
+  for (let i = windowSize; i < samples.length; i++) {
+    const incoming = samples[i];
+    const outgoing = samples[i - windowSize];
+    sumSq += incoming * incoming - outgoing * outgoing;
+    if (sumSq < 0) sumSq = 0;
+    const meanSq = sumSq / windowSize;
+    if (meanSq > maxMeanSq) {
+      maxMeanSq = meanSq;
+    }
+  }
+
+  return Math.sqrt(maxMeanSq);
+}
 
 /**
  * Downsample mono Float32 PCM samples via linear interpolation.
@@ -110,7 +154,11 @@ export function uint8ArrayToBase64(bytes: Uint8Array): string {
 export async function blobToWavBase64(
   blob: Blob,
   targetSampleRate = TARGET_AUDIO_SAMPLE_RATE,
-): Promise<{ readonly base64: string; readonly durationSec: number }> {
+): Promise<{
+  readonly base64: string;
+  readonly durationSec: number;
+  readonly maxFrameRms: number;
+}> {
   const arrayBuffer = await blob.arrayBuffer();
   const g = globalThis as Record<string, unknown>;
   const AudioCtx = (g.AudioContext ?? g.webkitAudioContext) as
@@ -143,10 +191,12 @@ export async function blobToWavBase64(
       decoded.sampleRate,
       targetSampleRate,
     );
+    const maxFrameRms = computeMaxFrameRms(resampled, targetSampleRate);
     const wavBytes = encodePcm16MonoWav(resampled, targetSampleRate);
     return {
       base64: uint8ArrayToBase64(wavBytes),
       durationSec: decoded.duration,
+      maxFrameRms,
     };
   } finally {
     void ctx.close().catch(() => {});
