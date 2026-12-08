@@ -1,12 +1,14 @@
 import type { AircraftState, ExerciseSummary } from "../../shared/types.ts";
 
 export type TurnDirection = "left" | "right" | "shortest";
+export type AltitudeAction = "climb" | "descend" | "maintain";
 
 export interface ClearanceCommand {
   readonly callsign: string;
   readonly identified?: boolean;
   readonly radioCheck?: boolean;
   readonly targetFlightLevel?: number;
+  readonly altitudeAction?: AltitudeAction;
   readonly targetHeadingDeg?: number;
   readonly turnDirection?: TurnDirection;
   readonly directFix?: string;

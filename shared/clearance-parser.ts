@@ -1,4 +1,5 @@
 import type {
+  AltitudeAction,
   ClearanceCommand,
   TurnDirection,
 } from "../server/sim/exercise-source.ts";
@@ -123,8 +124,10 @@ const INSTRUCTION_KEYWORDS: ReadonlySet<string> = new Set([
   "climbing",
   "descend",
   "descending",
+  "descent",
   "maintain",
   "maintaining",
+  "stop",
   "fl",
   "flight",
   "level",
@@ -328,6 +331,7 @@ function normalizeCallsignTokens(tokens: readonly string[]): string {
 
   // 1. Check multi-word and single-word airline telephony prefixes
   const joined = tokens.join(" ");
+  let extraTailTokens: string[] = [];
   for (const [phrase, icao] of AIRLINE_TELEPHONY) {
     const phraseTokens = phrase.split(" ");
     if (
@@ -336,6 +340,19 @@ function normalizeCallsignTokens(tokens: readonly string[]): string {
     ) {
       prefix = icao;
       idx = phraseTokens.length;
+      break;
+    }
+    // Handle glued airline + digits (e.g. "lufthansa15xray" -> DLH + "15" + "xray")
+    if (
+      phraseTokens.length === 1 &&
+      tokens[0].startsWith(phrase) &&
+      tokens[0].length > phrase.length &&
+      /^\d/.test(tokens[0].slice(phrase.length))
+    ) {
+      prefix = icao;
+      idx = 1;
+      const tail = tokens[0].slice(phrase.length);
+      extraTailTokens = tail.match(/\d+|[a-z]+/gi) ?? [tail];
       break;
     }
   }
@@ -355,9 +372,9 @@ function normalizeCallsignTokens(tokens: readonly string[]): string {
   }
 
   // 3. Parse remaining suffix tokens (digits, NATO letters, or raw alphanumerics)
+  const suffixTokens = [...extraTailTokens, ...tokens.slice(idx)];
   let suffix = "";
-  while (idx < tokens.length) {
-    const tok = tokens[idx];
+  for (const tok of suffixTokens) {
     if (tok in DIGIT_WORDS) {
       suffix += DIGIT_WORDS[tok];
     } else if (tok in TEENS_AND_TENS) {
@@ -367,7 +384,6 @@ function normalizeCallsignTokens(tokens: readonly string[]): string {
     } else if (/^[a-z0-9]+$/i.test(tok)) {
       suffix += tok.toUpperCase();
     }
-    idx++;
   }
 
   return `${prefix}${suffix}`.toUpperCase();
@@ -423,12 +439,249 @@ function normalizeFixToken(token: string): string {
   return token.toUpperCase();
 }
 
+function parseAltitudeAt(
+  tokens: readonly string[],
+  i: number,
+): {
+  readonly targetFlightLevel: number;
+  readonly altitudeAction?: AltitudeAction;
+  readonly nextIdx: number;
+} | null {
+  const tok = tokens[i];
+
+  // Compact FL token: "fl280", "fl090"
+  const compactFl = /^fl(\d{1,3})$/i.exec(tok);
+  if (compactFl) {
+    return { targetFlightLevel: Number(compactFl[1]), nextIdx: i + 1 };
+  }
+
+  // "stop climb [at] [flight level] ..." / "stop descent [at] [flight level] ..."
+  let action: AltitudeAction | undefined;
+  let j = i;
+  if (
+    tok === "stop" &&
+    i + 1 < tokens.length &&
+    (tokens[i + 1] === "climb" ||
+      tokens[i + 1] === "climbing" ||
+      tokens[i + 1] === "descend" ||
+      tokens[i + 1] === "descending" ||
+      tokens[i + 1] === "descent")
+  ) {
+    action = "maintain";
+    j = i + 2;
+  } else if (tok === "climb" || tok === "climbing") {
+    action = "climb";
+    j = i + 1;
+  } else if (
+    tok === "descend" || tok === "descending" || tok === "descent"
+  ) {
+    action = "descend";
+    j = i + 1;
+  } else if (tok === "maintain" || tok === "maintaining") {
+    action = "maintain";
+    j = i + 1;
+  } else if (
+    tok === "flight" || tok === "fl" || tok === "level" || tok === "altitude"
+  ) {
+    j = i + 1;
+  } else {
+    return null;
+  }
+
+  // Skip optional filler words: "to", "at", "and", "maintain", "flight", "level", "fl", "altitude"
+  while (
+    j < tokens.length &&
+    (tokens[j] === "to" ||
+      tokens[j] === "at" ||
+      tokens[j] === "and" ||
+      tokens[j] === "maintain" ||
+      tokens[j] === "flight" ||
+      tokens[j] === "level" ||
+      tokens[j] === "fl" ||
+      tokens[j] === "altitude")
+  ) {
+    j++;
+  }
+
+  if (j >= tokens.length) return null;
+
+  const inlineFl = /^fl(\d{1,3})$/i.exec(tokens[j]);
+  if (inlineFl) {
+    return {
+      targetFlightLevel: Number(inlineFl[1]),
+      ...(action !== undefined ? { altitudeAction: action } : {}),
+      nextIdx: j + 1,
+    };
+  }
+
+  const num = parseSpokenNumber(tokens, j);
+  if (!num) return null;
+
+  // If spoken in feet (>= 1000, e.g. 5000 ft), convert to FL
+  const targetFlightLevel = num.value >= 1000
+    ? Math.round(num.value / 100)
+    : num.value;
+  let nextIdx = num.nextIdx;
+  if (
+    nextIdx < tokens.length &&
+    (tokens[nextIdx] === "feet" || tokens[nextIdx] === "ft")
+  ) {
+    nextIdx++;
+  }
+  return {
+    targetFlightLevel,
+    ...(action !== undefined ? { altitudeAction: action } : {}),
+    nextIdx,
+  };
+}
+
+function parseHeadingAt(
+  tokens: readonly string[],
+  i: number,
+): {
+  readonly targetHeadingDeg: number;
+  readonly turnDirection?: TurnDirection;
+  readonly nextIdx: number;
+} | null {
+  const tok = tokens[i];
+  if (
+    tok !== "turn" &&
+    tok !== "turning" &&
+    tok !== "left" &&
+    tok !== "right" &&
+    tok !== "fly" &&
+    tok !== "hdg" &&
+    tok !== "heading"
+  ) {
+    return null;
+  }
+
+  let j = i;
+  let turnDirection: TurnDirection | undefined;
+  if (
+    tokens[j] === "turn" || tokens[j] === "turning" || tokens[j] === "fly"
+  ) {
+    j++;
+  }
+  if (j < tokens.length && tokens[j] === "left") {
+    turnDirection = "left";
+    j++;
+  } else if (j < tokens.length && tokens[j] === "right") {
+    turnDirection = "right";
+    j++;
+  }
+  while (
+    j < tokens.length &&
+    (tokens[j] === "hdg" ||
+      tokens[j] === "heading" ||
+      tokens[j] === "to" ||
+      tokens[j] === "degrees")
+  ) {
+    j++;
+  }
+
+  const num = parseSpokenNumber(tokens, j);
+  if (!num) return null;
+
+  let nextIdx = num.nextIdx;
+  if (nextIdx < tokens.length && tokens[nextIdx] === "degrees") {
+    nextIdx++;
+  }
+  return {
+    targetHeadingDeg: num.value,
+    ...(turnDirection !== undefined ? { turnDirection } : {}),
+    nextIdx,
+  };
+}
+
+/**
+ * Extract explicit altitude target & vertical verb ("climb" | "descend" | "maintain")
+ * from raw spoken/transcribed ATC text without requiring callsign matching.
+ */
+export function extractSpokenAltitude(rawText: string): {
+  readonly targetFlightLevel?: number;
+  readonly altitudeAction?: AltitudeAction;
+} {
+  const tokens = tokenize(rawText);
+  let targetFlightLevel: number | undefined;
+  let altitudeAction: AltitudeAction | undefined;
+  let i = 0;
+  while (i < tokens.length) {
+    const parsed = parseAltitudeAt(tokens, i);
+    if (parsed) {
+      targetFlightLevel = parsed.targetFlightLevel;
+      if (parsed.altitudeAction !== undefined) {
+        altitudeAction = parsed.altitudeAction;
+      }
+      i = parsed.nextIdx;
+      continue;
+    }
+    // Capture standalone vertical verb even if number is repaired separately (e.g. text-mode STT)
+    const tok = tokens[i];
+    if (
+      tok === "stop" &&
+      i + 1 < tokens.length &&
+      (tokens[i + 1] === "climb" ||
+        tokens[i + 1] === "climbing" ||
+        tokens[i + 1] === "descend" ||
+        tokens[i + 1] === "descending" ||
+        tokens[i + 1] === "descent")
+    ) {
+      altitudeAction = "maintain";
+      i += 2;
+      continue;
+    }
+    if (tok === "climb" || tok === "climbing") {
+      altitudeAction = "climb";
+    } else if (
+      tok === "descend" || tok === "descending" || tok === "descent"
+    ) {
+      altitudeAction = "descend";
+    }
+    i++;
+  }
+  return {
+    ...(targetFlightLevel !== undefined ? { targetFlightLevel } : {}),
+    ...(altitudeAction !== undefined ? { altitudeAction } : {}),
+  };
+}
+
+/**
+ * Extract explicit heading target & turn direction from raw spoken/transcribed
+ * ATC text without requiring callsign matching.
+ */
+export function extractSpokenHeading(rawText: string): {
+  readonly targetHeadingDeg?: number;
+  readonly turnDirection?: TurnDirection;
+} {
+  const tokens = tokenize(rawText);
+  let targetHeadingDeg: number | undefined;
+  let turnDirection: TurnDirection | undefined;
+  let i = 0;
+  while (i < tokens.length) {
+    const parsed = parseHeadingAt(tokens, i);
+    if (parsed) {
+      targetHeadingDeg = parsed.targetHeadingDeg;
+      if (parsed.turnDirection !== undefined) {
+        turnDirection = parsed.turnDirection;
+      }
+      i = parsed.nextIdx;
+      continue;
+    }
+    i++;
+  }
+  return {
+    ...(targetHeadingDeg !== undefined ? { targetHeadingDeg } : {}),
+    ...(turnDirection !== undefined ? { turnDirection } : {}),
+  };
+}
+
 /**
  * Parse spoken English/ICAO ATC phraseology or compact text commands into a structured
  * `ClearanceCommand` (Thesis Ch. 7.4; Req. 32).
  *
  * Examples:
- * - `"Air France three two four climb flight level two eight zero"` -> `{ callsign: "AFR324", targetFlightLevel: 280 }`
+ * - `"Air France three two four climb flight level two eight zero"` -> `{ callsign: "AFR324", targetFlightLevel: 280, altitudeAction: "climb" }`
  * - `"Lufthansa one five x-ray turn left heading two one zero"` -> `{ callsign: "DLH15X", targetHeadingDeg: 210, turnDirection: "left" }`
  * - `"Air Berlin eight one one three proceed direct Spessart"` -> `{ callsign: "BER8113", directFix: "PSA" }`
  * - `"LOT one two one reduce speed two five zero knots"` -> `{ callsign: "LOT121", targetSpeedKt: 250 }`
@@ -447,6 +700,7 @@ export function parseAtcClearance(
   let identified: boolean | undefined;
   let radioCheck: boolean | undefined;
   let targetFlightLevel: number | undefined;
+  let altitudeAction: AltitudeAction | undefined;
   let targetHeadingDeg: number | undefined;
   let turnDirection: TurnDirection | undefined;
   let directFix: string | undefined;
@@ -499,111 +753,25 @@ export function parseAtcClearance(
       continue;
     }
 
-    // Compact FL token: "fl280", "fl090"
-    const compactFl = /^fl(\d{1,3})$/i.exec(tok);
-    if (compactFl) {
-      targetFlightLevel = Number(compactFl[1]);
-      i++;
-      continue;
-    }
-
     // Altitude / Flight Level instructions
-    if (
-      tok === "climb" ||
-      tok === "climbing" ||
-      tok === "descend" ||
-      tok === "descending" ||
-      tok === "maintain" ||
-      tok === "maintaining" ||
-      tok === "flight" ||
-      tok === "fl" ||
-      tok === "level" ||
-      tok === "altitude"
-    ) {
-      let j = i + 1;
-      // Skip optional filler words: "to", "and", "maintain", "flight", "level", "fl", "altitude"
-      while (
-        j < tokens.length &&
-        (tokens[j] === "to" ||
-          tokens[j] === "and" ||
-          tokens[j] === "maintain" ||
-          tokens[j] === "flight" ||
-          tokens[j] === "level" ||
-          tokens[j] === "fl" ||
-          tokens[j] === "altitude")
-      ) {
-        j++;
+    const altParsed = parseAltitudeAt(tokens, i);
+    if (altParsed) {
+      targetFlightLevel = altParsed.targetFlightLevel;
+      if (altParsed.altitudeAction !== undefined) {
+        altitudeAction = altParsed.altitudeAction;
       }
-
-      if (j < tokens.length) {
-        const inlineFl = /^fl(\d{1,3})$/i.exec(tokens[j]);
-        if (inlineFl) {
-          targetFlightLevel = Number(inlineFl[1]);
-          i = j + 1;
-          continue;
-        }
-        const num = parseSpokenNumber(tokens, j);
-        if (num) {
-          // If spoken in feet (>= 1000, e.g. 5000 ft), convert to FL
-          targetFlightLevel = num.value >= 1000
-            ? Math.round(num.value / 100)
-            : num.value;
-          i = num.nextIdx;
-          if (
-            i < tokens.length && (tokens[i] === "feet" || tokens[i] === "ft")
-          ) {
-            i++;
-          }
-          continue;
-        }
-      }
-      i++;
+      i = altParsed.nextIdx;
       continue;
     }
 
     // Turn direction & Heading instructions
-    if (
-      tok === "turn" ||
-      tok === "turning" ||
-      tok === "left" ||
-      tok === "right" ||
-      tok === "fly" ||
-      tok === "hdg" ||
-      tok === "heading"
-    ) {
-      let j = i;
-      if (
-        tokens[j] === "turn" || tokens[j] === "turning" || tokens[j] === "fly"
-      ) {
-        j++;
+    const hdgParsed = parseHeadingAt(tokens, i);
+    if (hdgParsed) {
+      targetHeadingDeg = hdgParsed.targetHeadingDeg;
+      if (hdgParsed.turnDirection !== undefined) {
+        turnDirection = hdgParsed.turnDirection;
       }
-      if (j < tokens.length && tokens[j] === "left") {
-        turnDirection = "left";
-        j++;
-      } else if (j < tokens.length && tokens[j] === "right") {
-        turnDirection = "right";
-        j++;
-      }
-      while (
-        j < tokens.length &&
-        (tokens[j] === "hdg" ||
-          tokens[j] === "heading" ||
-          tokens[j] === "to" ||
-          tokens[j] === "degrees")
-      ) {
-        j++;
-      }
-
-      const num = parseSpokenNumber(tokens, j);
-      if (num) {
-        targetHeadingDeg = num.value;
-        i = num.nextIdx;
-        if (i < tokens.length && tokens[i] === "degrees") {
-          i++;
-        }
-        continue;
-      }
-      i++;
+      i = hdgParsed.nextIdx;
       continue;
     }
 
@@ -677,6 +845,7 @@ export function parseAtcClearance(
     ...(identified === true ? { identified: true } : {}),
     ...(radioCheck === true ? { radioCheck: true } : {}),
     ...(targetFlightLevel !== undefined ? { targetFlightLevel } : {}),
+    ...(altitudeAction !== undefined ? { altitudeAction } : {}),
     ...(targetHeadingDeg !== undefined ? { targetHeadingDeg } : {}),
     ...(turnDirection !== undefined ? { turnDirection } : {}),
     ...(directFix !== undefined ? { directFix } : {}),

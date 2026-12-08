@@ -576,6 +576,31 @@ export class KinematicExerciseSource implements ExerciseSource {
             `${ac.spokenCallsign}, unable flight level ${cmd.targetFlightLevel}`,
         };
       }
+
+      const targetFl = Math.round(cmd.targetFlightLevel);
+      const currentFl = Math.round(ac.altitudeFt / 100);
+      if (cmd.altitudeAction === "climb" && targetFl < currentFl) {
+        return {
+          callsign: ac.callsign,
+          accepted: false,
+          pilotText: `Negative, we are at flight level ${
+            speakAviationDigits(currentFl)
+          }, confirm descend flight level ${
+            speakAviationDigits(targetFl)
+          }, ${ac.spokenCallsign}?`,
+        };
+      }
+      if (cmd.altitudeAction === "descend" && targetFl > currentFl) {
+        return {
+          callsign: ac.callsign,
+          accepted: false,
+          pilotText: `Negative, we are at flight level ${
+            speakAviationDigits(currentFl)
+          }, confirm climb flight level ${
+            speakAviationDigits(targetFl)
+          }, ${ac.spokenCallsign}?`,
+        };
+      }
     }
 
     if (cmd.targetHeadingDeg !== undefined) {

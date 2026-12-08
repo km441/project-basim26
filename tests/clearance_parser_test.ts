@@ -77,6 +77,27 @@ Deno.test("Clearance parser: spoken ICAO altitude, heading, direct-to-fix, and s
   assertExists(ga);
   assertEquals(ga.callsign, "DEPOR");
   assertEquals(ga.targetFlightLevel, 90);
+  assertEquals(ga.altitudeAction, "descend");
+
+  // "descent" spelling + glued airline callsign + hyphenated leading-zero FL
+  const dlhDescent = parseAtcClearance(
+    "Lufthansa15X-Ray descent flight level zero-eight-zero",
+    ACTIVE_CALLSIGNS,
+  );
+  assertExists(dlhDescent);
+  assertEquals(dlhDescent.callsign, "DLH15X");
+  assertEquals(dlhDescent.targetFlightLevel, 80);
+  assertEquals(dlhDescent.altitudeAction, "descend");
+
+  // "stop climb" maps to maintain action
+  const stopClimb = parseAtcClearance(
+    "Lufthansa one five x-ray stop climb flight level zero eight zero",
+    ACTIVE_CALLSIGNS,
+  );
+  assertExists(stopClimb);
+  assertEquals(stopClimb.callsign, "DLH15X");
+  assertEquals(stopClimb.targetFlightLevel, 80);
+  assertEquals(stopClimb.altitudeAction, "maintain");
 
   // Spoken multi-letter phonetic suffix (Austrian 6MY) + spoken hundreds
   const aua = parseAtcClearance(
@@ -137,7 +158,12 @@ Deno.test("Clearance parser: compound spoken and compact text clearances", () =>
       "Air France three two four identified climb flight level two eight zero",
       ACTIVE_CALLSIGNS,
     ),
-    { callsign: "AFR324", identified: true, targetFlightLevel: 280 },
+    {
+      callsign: "AFR324",
+      identified: true,
+      targetFlightLevel: 280,
+      altitudeAction: "climb",
+    },
   );
 
   // Radio / comm check

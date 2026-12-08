@@ -129,6 +129,52 @@ Deno.test("KinematicExerciseSource: altitude ROC/ROD convergence, speed, and che
   for (let i = 0; i < 25; i++) src.step(1);
   assertEquals(src.getAircraft()[0].flightLevel, 240);
   assertEquals(src.getAircraft()[0].verticalTrend, "level");
+
+  // Explicit altitudeAction direction contradiction must be rejected (never silently flipped)
+  const badDescendAbove = src.applyClearance({
+    callsign: "AFR324",
+    targetFlightLevel: 280,
+    altitudeAction: "descend",
+  });
+  assertEquals(badDescendAbove.accepted, false);
+  assertEquals(
+    badDescendAbove.pilotText,
+    "Negative, we are at flight level two four zero, confirm climb flight level two eight zero, Air France three two four?",
+  );
+  assertEquals(src.getAircraft()[0].verticalTrend, "level");
+
+  const badClimbBelow = src.applyClearance({
+    callsign: "AFR324",
+    targetFlightLevel: 180,
+    altitudeAction: "climb",
+  });
+  assertEquals(badClimbBelow.accepted, false);
+  assertEquals(
+    badClimbBelow.pilotText,
+    "Negative, we are at flight level two four zero, confirm descend flight level one eight zero, Air France three two four?",
+  );
+
+  // Valid descend while currently climbing reverses vertical trend cleanly
+  assertEquals(
+    src.applyClearance({
+      callsign: "AFR324",
+      targetFlightLevel: 280,
+      altitudeAction: "climb",
+    }).accepted,
+    true,
+  );
+  assertEquals(src.getAircraft()[0].verticalTrend, "climbing");
+  const reverseDescend = src.applyClearance({
+    callsign: "AFR324",
+    targetFlightLevel: 80,
+    altitudeAction: "descend",
+  });
+  assertEquals(reverseDescend.accepted, true);
+  assertEquals(src.getAircraft()[0].verticalTrend, "descending");
+  assertEquals(
+    reverseDescend.pilotText,
+    "Descending flight level zero eight zero, Air France three two four",
+  );
 });
 
 Deno.test("KinematicExerciseSource: direct-to-fix bearing capture and 4-dot history buffer", async () => {

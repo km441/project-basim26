@@ -1,9 +1,15 @@
-import { parseAtcClearance } from "../../shared/clearance-parser.ts";
+import {
+  extractSpokenAltitude,
+  extractSpokenHeading,
+  parseAtcClearance,
+} from "../../shared/clearance-parser.ts";
 import type { AircraftState, MapFixElement } from "../../shared/types.ts";
 import type {
+  AltitudeAction,
   ClearanceCommand,
   TurnDirection,
 } from "../sim/exercise-source.ts";
+import { speakAviationDigits } from "../sim/kinematics.ts";
 
 export type OllamaNluMode = "hybrid" | "fallback" | "always";
 
@@ -139,7 +145,7 @@ const BASE_SYSTEM_PROMPT_TEXT_RULE4 =
   `4. Forgive aviation STT number/waypoint homophones using sector context ONLY when an explicit clearance keyword is present:
    - "to 80"/"to eighty" -> 280, "to 40" -> 240, "tree" -> 3, "niner" -> 9, "one eighty" -> 180.
    - If the student says "climb" for an aircraft at FL240 and STT says "to 80", interpret as targetFlightLevel 280 (STT dropped "two").
-   - targetFlightLevel must be a flight level integer (0..600), NOT feet (e.g. 280 for FL280, 90 for FL090).
+   - targetFlightLevel must be a flight level integer (0..600), NOT feet (e.g. 280 for FL280, 90 for FL090). Leading-zero flight levels: "zero eight zero" -> 80, "zero niner zero" -> 90 (NEVER add a hundreds digit like 180 or 280 when the speaker says "zero").
    - directFix must be an exact fix ID from ACTIVE FIXES (forgive STT homophones like "special"/"spessart"->PSA, "king"/"koenig"->KNG, "taunus"->TAU, "gedern"->GED, "ried"->RID, "metro"->MTR, "charlie"->CHA, "dinkelsbuhl"->DKB).
    - targetHeadingDeg: integer 1..360 with turnDirection "left", "right", or "shortest" (leading-zero headings: "zero three zero" -> 30, "zero niner zero" -> 90; listen/read carefully for a leading "zero").
    - targetSpeedKt: integer 120..600 knots.`;
@@ -148,7 +154,7 @@ const BASE_SYSTEM_PROMPT_AUDIO_RULE4 =
   `4. Strict audio transcription & conservative extraction:
    - Write ONLY the verbatim words you actually hear in "transcript". If the clip is silence, static, mic noise, or unintelligible, set "transcript" to "" and recognized=false.
    - Do NOT guess or invent clearances from ACTIVE AIRCRAFT or ACTIVE FIXES when audio is unclear, mumbled, or clipped — always prefer recognized=false with "say again".
-   - targetFlightLevel must be a flight level integer (0..600), NOT feet (e.g. 280 for FL280, 90 for FL090).
+   - targetFlightLevel must be a flight level integer (0..600), NOT feet (e.g. 280 for FL280, 90 for FL090). Leading-zero flight levels: "zero eight zero" -> 80, "zero niner zero" -> 90 (NEVER add a hundreds digit like 180 or 280 when the speaker says "zero").
    - directFix must be an exact fix ID from ACTIVE FIXES only when that waypoint/direct instruction was clearly spoken.
    - targetHeadingDeg: integer 1..360 with turnDirection "left", "right", or "shortest" (leading-zero headings: "zero three zero" -> 30, "zero niner zero" -> 90; listen/read carefully for a leading "zero").
    - targetSpeedKt: integer 120..600 knots.`;
@@ -170,7 +176,7 @@ Rules:
 3. Initial contact rule: For an aircraft with status "awaiting identification", initial contact is NOT done yet. ONLY accept radar identification ("identified" / "radar contact") or "radio check". Do NOT accept flight level, heading, direct-fix, or speed clearances before initial contact is completed — if the student issues a clearance before identification, set recognized=false, keep callsign, and set pilotReply to "<spokenCallsign>, confirm identified?".
 ${rule4}
 5. Catch genuine ATC student logic mistakes as a realistic pseudo-pilot:
-   - Climb/descend contradiction: If the student explicitly orders "climb" to a flight level clearly BELOW current FL (e.g. aircraft at FL240 ordered "climb flight level one eight zero"), OR "descend" to a level clearly ABOVE current FL (e.g. aircraft at FL240 ordered "descend flight level three zero zero"), do NOT accept it. Set recognized=false, keep the matched callsign, and set pilotReply to a concise ICAO query ending with the aircraft's spokenCallsign (e.g. "Negative, we are at flight level two four zero, confirm descend flight level one eight zero, Air France three two four?").
+   - Climb/descend contradiction: Even if the aircraft is currently climbing or descending, compare the commanded verb ("climb" vs "descend"/"descent") strictly against the aircraft's CURRENT flight level. If the student explicitly orders "climb" to a flight level clearly BELOW current FL (e.g. aircraft at FL240 ordered "climb flight level one eight zero"), OR "descend"/"descent" to a level clearly ABOVE current FL (e.g. aircraft at FL240 ordered "descend flight level three zero zero"), do NOT accept it. Set recognized=false, keep the matched callsign, and set pilotReply to a concise ICAO query ending with the aircraft's spokenCallsign (e.g. "Negative, we are at flight level two four zero, confirm descend flight level one eight zero, Air France three two four?").
    - Incomplete clearance: If an active aircraft is addressed with a missing parameter (e.g. "turn left" with no heading, "climb" with no level, "proceed direct" with no fix), set recognized=false, keep callsign, and set pilotReply to a brief ICAO query (e.g. "Say heading, Lufthansa one five x-ray").
    - Hesitant / partial / unclear transmission with known callsign (e.g. "<callsign>, uh..."): Set recognized=false, keep callsign, leave all instruction fields null, and set pilotReply="<spokenCallsign>, say again".
    - Unknown, missing, or unintelligible callsign / noise / silence: Set recognized=false, callsign=null, leave all instruction fields null, and set pilotReply="Station calling Langen Radar, say again".
@@ -559,7 +565,7 @@ const GROUND_IDENT_RE = /\b(ident(?:ified)?|radar(?:\s+contact)?)\b/i;
 const GROUND_RADIO_CHECK_RE =
   /\b(radio|comm?|comcheck|commcheck|check|read(?:ability)?)\b/i;
 const GROUND_ALTITUDE_RE =
-  /\b(climb(?:ing)?|descend(?:ing)?|maintain(?:ing)?|flight|level|fl\d*|altitude|alt|thousand|hundred|feet|ft|up|down|drop|higher|lower)\b/i;
+  /\b(climb(?:ing)?|descend(?:ing)?|descent|maintain(?:ing)?|flight|level|fl\d*|altitude|alt|thousand|hundred|feet|ft|up|down|drop|higher|lower)\b/i;
 const GROUND_HEADING_RE =
   /\b(head(?:ing)?|hdg|turn(?:ing)?|left|right|fly(?:ing)?|degrees?|deg|vector|steer)\b/i;
 const GROUND_DIRECT_RE =
@@ -728,6 +734,7 @@ export function validateOllamaClearanceJson(
   // Guard B: Strip any extracted field not grounded by an instruction cue in the
   // transcript/input text, while keeping the grounded part(s) of the message.
   const rawGroundingText = ctx.requireTranscript ? transcript : ctx.text;
+  let altitudeAction: AltitudeAction | undefined;
   if (
     typeof rawGroundingText === "string" && rawGroundingText.trim().length > 0
   ) {
@@ -753,6 +760,35 @@ export function validateOllamaClearanceJson(
     }
     if (targetSpeedKt !== undefined && !GROUND_SPEED_RE.test(norm)) {
       targetSpeedKt = undefined;
+    }
+
+    const spokenAlt = extractSpokenAltitude(rawGroundingText);
+    altitudeAction = spokenAlt.altitudeAction;
+
+    // Guard C (Audio transcript numeric grounding): When Gemma's verbatim audio
+    // transcript contains an explicit flight level or heading (e.g. "zero-eight-zero"
+    // or "zero-three-zero"), trust the exact spoken digits over LLM JSON anchoring.
+    if (ctx.requireTranscript) {
+      if (
+        targetFlightLevel !== undefined &&
+        spokenAlt.targetFlightLevel !== undefined &&
+        spokenAlt.targetFlightLevel >= 0 &&
+        spokenAlt.targetFlightLevel <= 600
+      ) {
+        targetFlightLevel = spokenAlt.targetFlightLevel;
+      }
+      const spokenHdg = extractSpokenHeading(rawGroundingText);
+      if (
+        targetHeadingDeg !== undefined &&
+        spokenHdg.targetHeadingDeg !== undefined &&
+        spokenHdg.targetHeadingDeg >= 0 &&
+        spokenHdg.targetHeadingDeg <= 360
+      ) {
+        targetHeadingDeg = spokenHdg.targetHeadingDeg;
+        if (spokenHdg.turnDirection !== undefined) {
+          turnDirection = spokenHdg.turnDirection;
+        }
+      }
     }
   }
 
@@ -798,11 +834,46 @@ export function validateOllamaClearanceJson(
     };
   }
 
+  // Guard D (Deterministic climb/descend direction check): Never convert an
+  // explicit "descend"/"descent" into a climb or an explicit "climb" into a descent.
+  if (targetFlightLevel !== undefined && altitudeAction !== undefined) {
+    const currentFl = Math.round(matchedAc!.flightLevel);
+    if (altitudeAction === "climb" && targetFlightLevel < currentFl) {
+      return {
+        command: null,
+        rejectedCallsign: matchedCallsign,
+        pilotText: `Negative, we are at flight level ${
+          speakAviationDigits(currentFl)
+        }, confirm descend flight level ${
+          speakAviationDigits(targetFlightLevel)
+        }, ${matchedAc!.spokenCallsign}?`,
+        ...(transcript !== undefined ? { transcript } : {}),
+        engine: "ollama",
+      };
+    }
+    if (altitudeAction === "descend" && targetFlightLevel > currentFl) {
+      return {
+        command: null,
+        rejectedCallsign: matchedCallsign,
+        pilotText: `Negative, we are at flight level ${
+          speakAviationDigits(currentFl)
+        }, confirm climb flight level ${
+          speakAviationDigits(targetFlightLevel)
+        }, ${matchedAc!.spokenCallsign}?`,
+        ...(transcript !== undefined ? { transcript } : {}),
+        engine: "ollama",
+      };
+    }
+  }
+
   const command: ClearanceCommand = {
     callsign: matchedCallsign,
     ...(identified === true ? { identified: true } : {}),
     ...(radioCheck === true ? { radioCheck: true } : {}),
     ...(targetFlightLevel !== undefined ? { targetFlightLevel } : {}),
+    ...(targetFlightLevel !== undefined && altitudeAction !== undefined
+      ? { altitudeAction }
+      : {}),
     ...(targetHeadingDeg !== undefined ? { targetHeadingDeg } : {}),
     ...(turnDirection !== undefined ? { turnDirection } : {}),
     ...(directFix !== undefined ? { directFix } : {}),

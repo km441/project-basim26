@@ -38,6 +38,7 @@ import {
 } from "./supervisor/fsm.ts";
 import { SupervisorUi } from "./supervisor/supervisor-ui.ts";
 import { CheatSheetPanel } from "./ui/cheat-sheet.ts";
+import { FpsMeter } from "./ui/fps-meter.ts";
 import { LayerPanel } from "./ui/layer-panel.ts";
 import { LevelBandSlider } from "./ui/level-bands.ts";
 import { MessageLine } from "./ui/message-line.ts";
@@ -127,7 +128,7 @@ async function bootstrap(): Promise<void> {
   let draggedCallsign: string | null = null;
   let simTimeSec = 0;
   let simSpeed = 1;
-  let bannerText: string | null = "Disconnected — Click Connect to start";
+  let bannerText: string | null = "Connecting to ATC server...";
   let pttActive = false;
   let ttsActive = false;
   let hasStoredRecording = false;
@@ -145,6 +146,10 @@ async function bootstrap(): Promise<void> {
   const hitRegistry = new HitRegistry();
   const staticRenderer = new StaticMapRenderer(mapCtx);
   const dynamicRenderer = new DynamicRadarRenderer(radarCtx, hitRegistry);
+  const fpsMeter = new FpsMeter(
+    requireElement<HTMLElement>("fps-badge"),
+    requireElement<HTMLElement>("fps-badge-text"),
+  );
 
   // Expose lightweight render counters for DevTools verification of dual-canvas separation
   (globalThis as Record<string, unknown>).__radarDebug = {
@@ -223,6 +228,7 @@ async function bootstrap(): Promise<void> {
       showDescriptions: cfg.showDescriptions,
       dpr,
     });
+    fpsMeter.notifyRadarRedraw();
   }
 
   function redrawDynamic(): void {
@@ -248,6 +254,7 @@ async function bootstrap(): Promise<void> {
       hudTopInset,
       hudBottomInset,
     });
+    fpsMeter.notifyRadarRedraw();
   }
 
   function syncChromeInsets(redraw = true): void {
@@ -807,6 +814,21 @@ async function bootstrap(): Promise<void> {
     },
   });
 
+  function connectToServer(fromUserGesture: boolean): void {
+    if (simState !== "disconnected") return;
+    if (fromUserGesture) {
+      simAudio.unlock();
+    }
+    simState = transitionSupervisorState(simState, {
+      type: "CONNECT_CLICK",
+    });
+    bannerText = "Connecting to ATC server...";
+    syncSupervisorUi();
+    redrawDynamic();
+    messageLine.show("Connecting to ATC Simulation Server…", "info", true);
+    wsClient.connect();
+  }
+
   const supervisorUi = new SupervisorUi(
     {
       exerciseSelect: requireElement<HTMLSelectElement>("exercise-select"),
@@ -822,14 +844,7 @@ async function bootstrap(): Promise<void> {
     },
     {
       onConnect: () => {
-        simAudio.unlock();
-        simState = transitionSupervisorState(simState, {
-          type: "CONNECT_CLICK",
-        });
-        bannerText = "Connecting to ATC server...";
-        syncSupervisorUi();
-        redrawDynamic();
-        wsClient.connect();
+        connectToServer(true);
       },
       onDisconnect: () => {
         wsClient.disconnect();
@@ -1020,18 +1035,19 @@ async function bootstrap(): Promise<void> {
   });
 
   globalThis.addEventListener("beforeunload", () => {
+    fpsMeter.dispose();
     conversationTracker.dispose();
     simAudio.dispose();
   });
 
   // Apply initial theme, Supervisor UI state, safe insets, and canvas dimensions
   syncThemeUi();
-  supervisorUi.clearExercises();
   supervisorUi.setVoiceModel(configStore.get().voiceModel);
   syncAiAndSttUi();
   syncSupervisorUi();
   syncChromeInsets(false);
   syncCanvasSize();
+  fpsMeter.start();
 
   const resizeObserver = new ResizeObserver(() => {
     syncChromeInsets(false);
@@ -1041,11 +1057,8 @@ async function bootstrap(): Promise<void> {
   resizeObserver.observe(topChrome);
   resizeObserver.observe(bottomChrome);
 
-  messageLine.show(
-    "Click Connect to establish connection with the ATC Simulation Server",
-    "info",
-    true,
-  );
+  // Automatically connect to the ATC Simulation Server on initial page load
+  connectToServer(false);
 
   // Request microphone permission once full page load finishes so the browser
   // dialog never interrupts the first Push-to-Talk transmission.

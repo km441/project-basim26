@@ -120,6 +120,7 @@ Deno.test("Ollama NLU validator: accepts valid structured JSON, normalizes feet 
   assertEquals(outcome?.command, {
     callsign: "AFR324",
     targetFlightLevel: 280,
+    altitudeAction: "climb",
     targetHeadingDeg: 90,
     turnDirection: "right",
     directFix: "PSA",
@@ -321,7 +322,91 @@ Deno.test("Ollama NLU anti-hallucination guardrails: Guard A (empty audio transc
     callsign: "AFR324",
     directFix: "PSA",
     targetFlightLevel: 280,
+    altitudeAction: "climb",
   });
+
+  // Guard C (Audio transcript numeric grounding): Gemma transcribes
+  // "descent flight level zero-eight-zero" cleanly but anchors JSON to 280 -> repaired to 80!
+  const dlhClimbingHigh: AircraftState = {
+    ...SAMPLE_AIRCRAFT[1],
+    flightLevel: 220,
+    targetFlightLevel: 280,
+    verticalTrend: "climbing",
+    verticalRateFpm: 1500,
+    identified: true,
+  };
+  const anchoredFlRepair = validateOllamaClearanceJson(
+    JSON.stringify({
+      transcript: "Lufthansa 15 X-Ray descent flight level zero-eight-zero",
+      recognized: true,
+      callsign: "DLH15X",
+      targetFlightLevel: 280,
+      pilotReply: null,
+    }),
+    {
+      aircraft: [SAMPLE_AIRCRAFT[0], dlhClimbingHigh],
+      fixes: SAMPLE_FIXES,
+      requireTranscript: true,
+    },
+  );
+  assertEquals(anchoredFlRepair?.command, {
+    callsign: "DLH15X",
+    targetFlightLevel: 80,
+    altitudeAction: "descend",
+  });
+
+  // Guard C also repairs leading-zero heading anchoring ("zero-three-zero" vs 330)
+  const anchoredHdgRepair = validateOllamaClearanceJson(
+    JSON.stringify({
+      transcript: "Lufthansa one five x-ray turn right heading zero-three-zero",
+      recognized: true,
+      callsign: "DLH15X",
+      targetHeadingDeg: 330,
+      turnDirection: "right",
+      pilotReply: null,
+    }),
+    {
+      aircraft: [SAMPLE_AIRCRAFT[0], dlhClimbingHigh],
+      fixes: SAMPLE_FIXES,
+      requireTranscript: true,
+    },
+  );
+  assertEquals(anchoredHdgRepair?.command, {
+    callsign: "DLH15X",
+    targetHeadingDeg: 30,
+    turnDirection: "right",
+  });
+
+  // Guard D (Deterministic climb/descend contradiction): DLH15X climbing at FL060
+  // ordered "descent flight level zero-eight-zero" must NEVER silently become a climb!
+  const dlhClimbingLow: AircraftState = {
+    ...SAMPLE_AIRCRAFT[1],
+    flightLevel: 60,
+    targetFlightLevel: 120,
+    verticalTrend: "climbing",
+    verticalRateFpm: 1500,
+    identified: true,
+  };
+  const descendAboveCurrent = validateOllamaClearanceJson(
+    JSON.stringify({
+      transcript: "Lufthansa 15 X-Ray descent flight level zero-eight-zero",
+      recognized: true,
+      callsign: "DLH15X",
+      targetFlightLevel: 80,
+      pilotReply: null,
+    }),
+    {
+      aircraft: [SAMPLE_AIRCRAFT[0], dlhClimbingLow],
+      fixes: SAMPLE_FIXES,
+      requireTranscript: true,
+    },
+  );
+  assertEquals(descendAboveCurrent?.command, null);
+  assertEquals(descendAboveCurrent?.rejectedCallsign, "DLH15X");
+  assertEquals(
+    descendAboveCurrent?.pilotText,
+    "Negative, we are at flight level zero six zero, confirm climb flight level zero eight zero, Lufthansa one five x-ray?",
+  );
 
   // Prompt hardening: separate audio vs text prompts, negative & leading-zero heading examples
   const textPrompt = buildSystemPrompt(false, "text");
@@ -479,6 +564,7 @@ Deno.test("OllamaClearanceNlu: hybrid mode fast-paths exact text and uses Gemma 
     callsign: "AFR324",
     directFix: "PSA",
     targetFlightLevel: 280,
+    altitudeAction: "climb",
   });
   assertEquals(lastRequestBody?.["model"], "gemma4:e4b");
   assertEquals(lastRequestBody?.["think"], false);
@@ -523,6 +609,7 @@ Deno.test("OllamaClearanceNlu: falls back to deterministic parser on HTTP error 
   assertEquals(result.command, {
     callsign: "AFR324",
     targetFlightLevel: 280,
+    altitudeAction: "climb",
   });
   assertEquals(warnings.length, 1);
 });

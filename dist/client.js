@@ -3390,6 +3390,121 @@ var CheatSheetPanel = class {
   }
 };
 
+// client/ui/fps-meter.ts
+var FpsCounter = class {
+  #windowMs;
+  #windowStartMs = null;
+  #frames = 0;
+  #redraws = 0;
+  constructor(windowMs = 500) {
+    this.#windowMs = Math.max(100, windowMs);
+  }
+  /** Record a display frame timestamp; returns a fresh sample once `windowMs` elapses. */
+  recordFrame(nowMs) {
+    if (this.#windowStartMs === null) {
+      this.#windowStartMs = nowMs;
+      this.#frames = 0;
+      this.#redraws = 0;
+      return null;
+    }
+    if (nowMs < this.#windowStartMs) {
+      this.#windowStartMs = nowMs;
+      this.#frames = 0;
+      this.#redraws = 0;
+      return null;
+    }
+    this.#frames += 1;
+    const elapsedMs = nowMs - this.#windowStartMs;
+    if (elapsedMs < this.#windowMs) {
+      return null;
+    }
+    const fps = Math.round(this.#frames * 1e3 / elapsedMs);
+    const redrawsPerSec = Math.round(this.#redraws * 1e3 / elapsedMs);
+    this.#windowStartMs = nowMs;
+    this.#frames = 0;
+    this.#redraws = 0;
+    return {
+      fps,
+      redrawsPerSec
+    };
+  }
+  /** Record an event-driven radar canvas redraw within the active sampling window. */
+  recordRedraw() {
+    this.#redraws += 1;
+  }
+  /** Reset counters (e.g. when returning from a hidden background tab). */
+  reset() {
+    this.#windowStartMs = null;
+    this.#frames = 0;
+    this.#redraws = 0;
+  }
+};
+var FpsMeter = class {
+  #badgeEl;
+  #textEl;
+  #counter;
+  #rafId = null;
+  #running = false;
+  #onVisibilityChange;
+  constructor(badgeEl, textEl, windowMs = 500) {
+    this.#badgeEl = badgeEl;
+    this.#textEl = textEl;
+    this.#counter = new FpsCounter(windowMs);
+    this.#onVisibilityChange = () => {
+      if (document.hidden) {
+        this.#stopLoop();
+        this.#counter.reset();
+      } else if (this.#running) {
+        this.#counter.reset();
+        this.#startLoop();
+      }
+    };
+  }
+  start() {
+    if (this.#running) return;
+    this.#running = true;
+    document.addEventListener("visibilitychange", this.#onVisibilityChange);
+    if (!document.hidden) {
+      this.#startLoop();
+    }
+  }
+  notifyRadarRedraw() {
+    this.#counter.recordRedraw();
+  }
+  dispose() {
+    if (!this.#running) return;
+    this.#running = false;
+    document.removeEventListener("visibilitychange", this.#onVisibilityChange);
+    this.#stopLoop();
+    this.#counter.reset();
+  }
+  #startLoop() {
+    if (this.#rafId !== null) return;
+    const tick = (nowMs) => {
+      this.#rafId = null;
+      if (!this.#running || document.hidden) return;
+      const sample = this.#counter.recordFrame(nowMs);
+      if (sample) {
+        this.#renderSample(sample);
+      }
+      this.#rafId = globalThis.requestAnimationFrame(tick);
+    };
+    this.#rafId = globalThis.requestAnimationFrame(tick);
+  }
+  #stopLoop() {
+    if (this.#rafId !== null) {
+      globalThis.cancelAnimationFrame(this.#rafId);
+      this.#rafId = null;
+    }
+  }
+  #renderSample(sample) {
+    this.#textEl.textContent = `${sample.fps} FPS`;
+    this.#badgeEl.title = `Display frame rate: ${sample.fps} FPS \xB7 Radar redraws: ${sample.redrawsPerSec}/s`;
+    this.#badgeEl.classList.toggle("is-warn", sample.fps >= 25 && sample.fps < 45);
+    this.#badgeEl.classList.toggle("is-low", sample.fps < 25);
+  }
+};
+
 // client/ui/layer-panel.ts
 var LayerPanel = class {
   #panel;
@@ -4377,7 +4492,7 @@ async function bootstrap() {
   let draggedCallsign = null;
   let simTimeSec = 0;
   let simSpeed = 1;
-  let bannerText = "Disconnected \u2014 Click Connect to start";
+  let bannerText = "Connecting to ATC server...";
   let pttActive = false;
   let ttsActive = false;
   let hasStoredRecording = false;
@@ -4393,6 +4508,7 @@ async function bootstrap() {
   const hitRegistry = new HitRegistry();
   const staticRenderer = new StaticMapRenderer(mapCtx);
   const dynamicRenderer = new DynamicRadarRenderer(radarCtx, hitRegistry);
+  const fpsMeter = new FpsMeter(requireElement("fps-badge"), requireElement("fps-badge-text"));
   globalThis.__radarDebug = {
     getStaticRenderCount: () => staticRenderer.renderCount,
     getDynamicRenderCount: () => dynamicRenderer.renderCount
@@ -4450,6 +4566,7 @@ async function bootstrap() {
       showDescriptions: cfg.showDescriptions,
       dpr
     });
+    fpsMeter.notifyRadarRedraw();
   }
   function redrawDynamic() {
     const cfg = configStore.get();
@@ -4473,6 +4590,7 @@ async function bootstrap() {
       hudTopInset,
       hudBottomInset
     });
+    fpsMeter.notifyRadarRedraw();
   }
   function syncChromeInsets(redraw = true) {
     const isMax = appShell.classList.contains("is-maximized");
@@ -4929,6 +5047,20 @@ async function bootstrap() {
       }
     }
   });
+  function connectToServer(fromUserGesture) {
+    if (simState !== "disconnected") return;
+    if (fromUserGesture) {
+      simAudio.unlock();
+    }
+    simState = transitionSupervisorState(simState, {
+      type: "CONNECT_CLICK"
+    });
+    bannerText = "Connecting to ATC server...";
+    syncSupervisorUi();
+    redrawDynamic();
+    messageLine.show("Connecting to ATC Simulation Server\u2026", "info", true);
+    wsClient.connect();
+  }
   const supervisorUi = new SupervisorUi({
     exerciseSelect: requireElement("exercise-select"),
     voiceSelect: requireElement("voice-select"),
@@ -4942,14 +5074,7 @@ async function bootstrap() {
     playbackBtn: requireElement("btn-playback")
   }, {
     onConnect: () => {
-      simAudio.unlock();
-      simState = transitionSupervisorState(simState, {
-        type: "CONNECT_CLICK"
-      });
-      bannerText = "Connecting to ATC server...";
-      syncSupervisorUi();
-      redrawDynamic();
-      wsClient.connect();
+      connectToServer(true);
     },
     onDisconnect: () => {
       wsClient.disconnect();
@@ -5129,16 +5254,17 @@ async function bootstrap() {
     simAudio.stopPtt();
   });
   globalThis.addEventListener("beforeunload", () => {
+    fpsMeter.dispose();
     conversationTracker.dispose();
     simAudio.dispose();
   });
   syncThemeUi();
-  supervisorUi.clearExercises();
   supervisorUi.setVoiceModel(configStore.get().voiceModel);
   syncAiAndSttUi();
   syncSupervisorUi();
   syncChromeInsets(false);
   syncCanvasSize();
+  fpsMeter.start();
   const resizeObserver = new ResizeObserver(() => {
     syncChromeInsets(false);
     syncCanvasSize();
@@ -5146,7 +5272,7 @@ async function bootstrap() {
   resizeObserver.observe(radarContainer);
   resizeObserver.observe(topChrome);
   resizeObserver.observe(bottomChrome);
-  messageLine.show("Click Connect to establish connection with the ATC Simulation Server", "info", true);
+  connectToServer(false);
   const requestMicPermission = () => {
     void simAudio.requestMicrophonePermission();
   };
