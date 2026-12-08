@@ -3,7 +3,6 @@ import {
   DEFAULT_PTT_RELEASE_DELAY_MS,
   type LevelBand,
   type MapUserConfig,
-  normalizePttReleaseDelayMs,
   type ServerDefaults,
   type SttEngine,
   type ThemeMode,
@@ -125,18 +124,9 @@ export class ConfigStore {
   update(
     patch: Partial<Omit<ClientConfig, "maps">>,
   ): ClientConfig {
-    const normalizedPatch = patch.pttReleaseDelayMs !== undefined
-      ? {
-        ...patch,
-        pttReleaseDelayMs: normalizePttReleaseDelayMs(
-          patch.pttReleaseDelayMs,
-          this.#config.pttReleaseDelayMs,
-        ),
-      }
-      : patch;
     this.#config = {
       ...this.#config,
-      ...normalizedPatch,
+      ...patch,
     };
     this.#save();
     return this.#config;
@@ -195,11 +185,8 @@ export class ConfigStore {
       sttEngine: this.#defaults.aiBackend?.audioCapable
         ? "ai-audio"
         : "browser",
-      pttReleaseDelayMs: normalizePttReleaseDelayMs(
-        this.#defaults.pttReleaseDelayMs,
-        DEFAULT_PTT_RELEASE_DELAY_MS,
-      ),
       advancedConversationTracking: false,
+      radioChatOpen: false,
       theme: "dark",
       showSpeedVector: true,
       showDescriptions: true,
@@ -227,14 +214,13 @@ export class ConfigStore {
             ? parsed.voiceModel
             : base.voiceModel,
         sttEngine: parseSttEngine(parsed.sttEngine, base.sttEngine),
-        pttReleaseDelayMs: normalizePttReleaseDelayMs(
-          parsed.pttReleaseDelayMs,
-          base.pttReleaseDelayMs,
-        ),
         advancedConversationTracking:
           typeof parsed.advancedConversationTracking === "boolean"
             ? parsed.advancedConversationTracking
             : base.advancedConversationTracking,
+        radioChatOpen: typeof parsed.radioChatOpen === "boolean"
+          ? parsed.radioChatOpen
+          : base.radioChatOpen,
         theme: parseTheme(parsed.theme, base.theme),
         showSpeedVector: typeof parsed.showSpeedVector === "boolean"
           ? parsed.showSpeedVector

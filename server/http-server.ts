@@ -1,16 +1,8 @@
 import { extname, join } from "@std/path";
-import {
-  DEFAULT_PTT_RELEASE_DELAY_MS,
-  type ServerDefaults,
-} from "../shared/types.ts";
+import type { ServerDefaults } from "../shared/types.ts";
+import { DEFAULT_SERVER_CONFIG, loadServerConfig } from "./config.ts";
 
-export const DEFAULT_SERVER_CONFIG: ServerDefaults = {
-  defaultExerciseId: "SEAM09_LANGEN_BASIC",
-  defaultVoiceModel: "en-US",
-  messageLineTimeoutMs: 6000,
-  radarTickIntervalMs: 1000,
-  pttReleaseDelayMs: DEFAULT_PTT_RELEASE_DELAY_MS,
-};
+export { DEFAULT_SERVER_CONFIG };
 
 export interface HttpServerOptions {
   readonly rootDir?: string;
@@ -117,7 +109,8 @@ export function createHttpHandler(
     }
 
     if (pathname === "/api/config") {
-      return jsonResponse(defaults);
+      const current = await loadServerConfig(rootDir, defaults);
+      return jsonResponse(current);
     }
 
     if (pathname === "/api/health") {

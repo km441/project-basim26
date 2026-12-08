@@ -39,6 +39,7 @@ import { CheatSheetPanel } from "./ui/cheat-sheet.ts";
 import { LayerBar } from "./ui/layer-bar.ts";
 import { LevelBandSlider } from "./ui/level-bands.ts";
 import { MessageLine } from "./ui/message-line.ts";
+import { RadioChatPanel } from "./ui/radio-chat.ts";
 
 function requireElement<T extends HTMLElement>(id: string): T {
   const el = document.getElementById(id);
@@ -73,8 +74,10 @@ async function fetchServerDefaults(): Promise<ServerDefaults> {
         DEFAULT_SERVER_DEFAULTS.messageLineTimeoutMs,
       radarTickIntervalMs: data.radarTickIntervalMs ??
         DEFAULT_SERVER_DEFAULTS.radarTickIntervalMs,
-      pttReleaseDelayMs: data.pttReleaseDelayMs ??
+      pttReleaseDelayMs: normalizePttReleaseDelayMs(
+        data.pttReleaseDelayMs,
         DEFAULT_SERVER_DEFAULTS.pttReleaseDelayMs,
+      ),
       ...(data.aiBackend ? { aiBackend: data.aiBackend } : {}),
     };
   } catch {
@@ -235,12 +238,12 @@ async function bootstrap(): Promise<void> {
         wsClient.sendClearance(text, "text", supervisorUi.selectedVoiceModel)
       ) {
         conversationTracker.noteClearanceSent();
+        radioChat.addControllerMessage(text, simTimeSec);
       }
     },
   });
 
   const sttSelect = requireElement<HTMLSelectElement>("stt-select");
-  const pttDelayInput = requireElement<HTMLInputElement>("ptt-delay-input");
   const convTrackingBtn = requireElement<HTMLButtonElement>(
     "btn-conv-tracking",
   );
@@ -332,6 +335,7 @@ async function bootstrap(): Promise<void> {
       `${heard}${prefix}${msg.payload.pilotText}`,
       msg.payload.accepted ? "pilot" : "warn",
     );
+    radioChat.recordVoiceReadback(msg.payload, simTimeSec);
 
     // Speak pilot check-ins & readbacks via TTS (locks PTT while speaking, Req. 15, 35)
     simAudio.speak(msg.payload.pilotText);
@@ -376,7 +380,7 @@ async function bootstrap(): Promise<void> {
   const simAudio = new SimAudioFacade({
     voiceModel: configStore.get().voiceModel,
     sttEngine: activeSttEngine,
-    pttReleaseDelayMs: configStore.get().pttReleaseDelayMs,
+    pttReleaseDelayMs: defaults.pttReleaseDelayMs,
     onPttStateChange: (active) => {
       pttActive = active;
       conversationTracker.setPttActive(active);
@@ -402,6 +406,7 @@ async function bootstrap(): Promise<void> {
         )
       ) {
         conversationTracker.noteClearanceSent();
+        radioChat.addControllerMessage(transcript, simTimeSec);
       }
     },
     onAudioClip: (audioBase64, format) => {
@@ -418,40 +423,12 @@ async function bootstrap(): Promise<void> {
         )
       ) {
         conversationTracker.noteClearanceSent();
+        radioChat.addPendingControllerMessage(simTimeSec);
       }
     },
     onNotice: (text, level) => {
       messageLine.show(text, level);
     },
-  });
-
-  pttDelayInput.value = String(configStore.get().pttReleaseDelayMs);
-
-  function commitPttDelayInput(): void {
-    const raw = pttDelayInput.value.trim();
-    const parsed = raw === "" ? Number.NaN : Number(raw);
-    const normalized = normalizePttReleaseDelayMs(
-      parsed,
-      configStore.get().pttReleaseDelayMs,
-    );
-    pttDelayInput.value = String(normalized);
-    if (normalized !== configStore.get().pttReleaseDelayMs) {
-      configStore.update({ pttReleaseDelayMs: normalized });
-      simAudio.setPttReleaseDelayMs(normalized);
-      messageLine.show(`PTT release delay set to ${normalized} ms`, "info");
-    }
-  }
-
-  pttDelayInput.addEventListener("change", () => {
-    commitPttDelayInput();
-  });
-
-  pttDelayInput.addEventListener("keydown", (ev: KeyboardEvent) => {
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      commitPttDelayInput();
-      pttDelayInput.blur();
-    }
   });
 
   const levelBands = new LevelBandSlider(
@@ -471,6 +448,22 @@ async function bootstrap(): Promise<void> {
     requireElement<HTMLButtonElement>("cheatsheet-close"),
     requireElement<HTMLElement>("cheatsheet-header"),
   );
+
+  const radioChat = new RadioChatPanel({
+    panel: requireElement<HTMLElement>("radio-chat-panel"),
+    container: radarContainer,
+    toggleBtn: requireElement<HTMLButtonElement>("btn-radio-chat"),
+    unreadBadge: requireElement<HTMLElement>("radio-chat-unread"),
+    clearBtn: requireElement<HTMLButtonElement>("radio-chat-clear"),
+    closeBtn: requireElement<HTMLButtonElement>("radio-chat-close"),
+    dragHandle: requireElement<HTMLElement>("radio-chat-header"),
+    filterBar: requireElement<HTMLElement>("radio-chat-filters"),
+    messageList: requireElement<HTMLElement>("radio-chat-messages"),
+    initialOpen: configStore.get().radioChatOpen,
+    onOpenChange: (open) => {
+      configStore.update({ radioChatOpen: open });
+    },
+  });
 
   const layerBar = new LayerBar(layerBarEl, (layerId, visible) => {
     if (visible) {
@@ -547,6 +540,7 @@ async function bootstrap(): Promise<void> {
 
   function handleDisconnectCleanup(notice?: string): void {
     conversationTracker.resetSession();
+    radioChat.clear();
     simAudio.dispose();
     simState = "disconnected";
     exercises = [];
@@ -614,6 +608,7 @@ async function bootstrap(): Promise<void> {
 
         if (simState === "loading") {
           conversationTracker.resetSession();
+          radioChat.clear();
           bannerText = msg.payload.message ?? "Loading exercise...";
         } else if (simState === "ready") {
           conversationTracker.setSimRunning(false);
@@ -624,14 +619,23 @@ async function bootstrap(): Promise<void> {
           }
         } else if (simState === "running") {
           conversationTracker.setSimRunning(true);
+          if (prevState === "ready") {
+            radioChat.addSystemEvent("Exercise started", simTimeSec);
+          } else if (prevState === "paused") {
+            radioChat.addSystemEvent("Simulation resumed", simTimeSec);
+          }
           bannerText = null;
         } else if (simState === "paused") {
           conversationTracker.setSimRunning(false);
+          radioChat.cancelPending();
+          radioChat.addSystemEvent("Simulation paused", simTimeSec);
           simAudio.stopAll();
           bannerText = "PAUSED";
           messageLine.show("Simulation paused", "warn");
         } else if (simState === "terminated") {
           conversationTracker.resetSession();
+          radioChat.cancelPending();
+          radioChat.addSystemEvent("Exercise terminated", simTimeSec);
           simAudio.stopAll();
           clearDynamicState();
           bannerText = null;
@@ -821,8 +825,9 @@ async function bootstrap(): Promise<void> {
   // Keyboard shortcuts & Space Push-to-Talk (Req. 14-15, 24, 29-32)
   globalThis.addEventListener("keydown", (ev: KeyboardEvent) => {
     if (ev.key === "Escape") {
-      if (cheatSheet.isOpen) {
-        cheatSheet.setOpen(false);
+      if (cheatSheet.isOpen || radioChat.isOpen) {
+        if (cheatSheet.isOpen) cheatSheet.setOpen(false);
+        if (radioChat.isOpen) radioChat.setOpen(false);
         return;
       }
       if (document.activeElement instanceof HTMLElement) {
@@ -852,6 +857,8 @@ async function bootstrap(): Promise<void> {
     const key = ev.key.toLowerCase();
     if (key === "h" || ev.key === "?") {
       cheatSheet.toggle();
+    } else if (key === "c") {
+      radioChat.toggle();
     } else if (key === "i") {
       const nextTheme: ThemeMode = configStore.get().theme === "dark"
         ? "daylight"

@@ -1010,13 +1010,9 @@ var ConfigStore = class {
     return this.#config;
   }
   update(patch) {
-    const normalizedPatch = patch.pttReleaseDelayMs !== void 0 ? {
-      ...patch,
-      pttReleaseDelayMs: normalizePttReleaseDelayMs(patch.pttReleaseDelayMs, this.#config.pttReleaseDelayMs)
-    } : patch;
     this.#config = {
       ...this.#config,
-      ...normalizedPatch
+      ...patch
     };
     this.#save();
     return this.#config;
@@ -1073,8 +1069,8 @@ var ConfigStore = class {
       lastExerciseId: this.#defaults.defaultExerciseId,
       voiceModel: this.#defaults.defaultVoiceModel,
       sttEngine: this.#defaults.aiBackend?.audioCapable ? "ai-audio" : "browser",
-      pttReleaseDelayMs: normalizePttReleaseDelayMs(this.#defaults.pttReleaseDelayMs, DEFAULT_PTT_RELEASE_DELAY_MS),
       advancedConversationTracking: false,
+      radioChatOpen: false,
       theme: "dark",
       showSpeedVector: true,
       showDescriptions: true,
@@ -1097,8 +1093,8 @@ var ConfigStore = class {
         lastExerciseId: typeof parsed.lastExerciseId === "string" && parsed.lastExerciseId.length > 0 ? parsed.lastExerciseId : base.lastExerciseId,
         voiceModel: typeof parsed.voiceModel === "string" && parsed.voiceModel.length > 0 ? parsed.voiceModel : base.voiceModel,
         sttEngine: parseSttEngine(parsed.sttEngine, base.sttEngine),
-        pttReleaseDelayMs: normalizePttReleaseDelayMs(parsed.pttReleaseDelayMs, base.pttReleaseDelayMs),
         advancedConversationTracking: typeof parsed.advancedConversationTracking === "boolean" ? parsed.advancedConversationTracking : base.advancedConversationTracking,
+        radioChatOpen: typeof parsed.radioChatOpen === "boolean" ? parsed.radioChatOpen : base.radioChatOpen,
         theme: parseTheme(parsed.theme, base.theme),
         showSpeedVector: typeof parsed.showSpeedVector === "boolean" ? parsed.showSpeedVector : base.showSpeedVector,
         showDescriptions: typeof parsed.showDescriptions === "boolean" ? parsed.showDescriptions : base.showDescriptions,
@@ -3611,6 +3607,433 @@ var MessageLine = class {
   }
 };
 
+// client/ui/radio-chat.ts
+var CALLSIGN_COLOR_SLOTS = 6;
+function callsignColorSlot(callsign) {
+  let hash = 0;
+  for (let i = 0; i < callsign.length; i++) {
+    hash = hash * 31 + callsign.charCodeAt(i) >>> 0;
+  }
+  return hash % CALLSIGN_COLOR_SLOTS;
+}
+var RadioChatStore = class {
+  #nextId = 1;
+  #entries = [];
+  #pendingControllerIds = [];
+  #untaggedControllerIds = [];
+  #callsignOrder = [];
+  #filterCallsign = null;
+  get entries() {
+    return this.#entries;
+  }
+  get filterCallsign() {
+    return this.#filterCallsign;
+  }
+  setFilterCallsign(callsign) {
+    if (callsign === null) {
+      this.#filterCallsign = null;
+      return;
+    }
+    const upper = callsign.trim().toUpperCase();
+    this.#filterCallsign = this.#callsignOrder.includes(upper) ? upper : null;
+  }
+  getCallsigns() {
+    return this.#callsignOrder;
+  }
+  getVisibleEntries(filterCallsign = this.#filterCallsign) {
+    if (!filterCallsign) {
+      return this.#entries;
+    }
+    const target = filterCallsign.toUpperCase();
+    return this.#entries.filter((entry) => {
+      if (entry.kind === "system") return true;
+      if (entry.kind === "controller") {
+        return entry.pending || entry.callsign === target;
+      }
+      return entry.callsign === target;
+    });
+  }
+  addControllerMessage(text, simTimeSec, callsign = null) {
+    const normalizedCs = callsign ? callsign.trim().toUpperCase() : null;
+    if (normalizedCs) {
+      this.#registerCallsign(normalizedCs);
+    }
+    const entry = {
+      id: this.#nextId++,
+      kind: "controller",
+      text: text.trim(),
+      pending: false,
+      callsign: normalizedCs,
+      simTimeSec
+    };
+    this.#entries.push(entry);
+    if (!normalizedCs) {
+      this.#untaggedControllerIds.push(entry.id);
+    }
+    return entry;
+  }
+  addPendingControllerMessage(simTimeSec) {
+    const entry = {
+      id: this.#nextId++,
+      kind: "controller",
+      text: "Transcribing\u2026",
+      pending: true,
+      callsign: null,
+      simTimeSec
+    };
+    this.#entries.push(entry);
+    this.#pendingControllerIds.push(entry.id);
+    return entry;
+  }
+  /**
+   * Record a delivered `voice:readback` from the server.
+   * - For non-`CHECK-IN` replies: resolves any oldest pending AI Audio bubble
+   *   in-place with the verbatim `transcript` + `callsign`, or back-fills
+   *   `callsign` onto the oldest untagged text/Browser-STT controller bubble.
+   * - Always appends the left-aligned aircraft bubble.
+   */
+  recordVoiceReadback(payload, simTimeSec) {
+    const normalizedCs = payload.callsign ? payload.callsign.trim().toUpperCase() : null;
+    if (normalizedCs) {
+      this.#registerCallsign(normalizedCs);
+    }
+    const isCheckin = payload.commandSummary === "CHECK-IN";
+    if (!isCheckin) {
+      if (this.#pendingControllerIds.length > 0) {
+        const pendingId = this.#pendingControllerIds.shift();
+        const pendingEntry = this.#entries.find((e) => e.kind === "controller" && e.id === pendingId);
+        if (pendingEntry) {
+          pendingEntry.text = payload.transcript?.trim() || "(unintelligible audio)";
+          pendingEntry.pending = false;
+          pendingEntry.callsign = normalizedCs;
+        }
+      } else if (this.#untaggedControllerIds.length > 0) {
+        const untaggedId = this.#untaggedControllerIds.shift();
+        const ctrlEntry = this.#entries.find((e) => e.kind === "controller" && e.id === untaggedId);
+        if (ctrlEntry && normalizedCs) {
+          ctrlEntry.callsign = normalizedCs;
+        }
+      }
+    }
+    const aircraftEntry = {
+      id: this.#nextId++,
+      kind: "aircraft",
+      callsign: normalizedCs,
+      text: payload.pilotText,
+      accepted: payload.accepted,
+      ...payload.commandSummary !== void 0 ? {
+        commandSummary: payload.commandSummary
+      } : {},
+      simTimeSec
+    };
+    this.#entries.push(aircraftEntry);
+    return aircraftEntry;
+  }
+  addSystemEvent(text, simTimeSec) {
+    const entry = {
+      id: this.#nextId++,
+      kind: "system",
+      text,
+      simTimeSec
+    };
+    this.#entries.push(entry);
+    return entry;
+  }
+  /** Remove unresolved `"Transcribing…"` bubbles (e.g. on terminate/disconnect). */
+  cancelPending() {
+    if (this.#pendingControllerIds.length === 0) return false;
+    const pendingSet = new Set(this.#pendingControllerIds);
+    this.#pendingControllerIds.length = 0;
+    for (let i = this.#entries.length - 1; i >= 0; i--) {
+      if (pendingSet.has(this.#entries[i].id)) {
+        this.#entries.splice(i, 1);
+      }
+    }
+    return true;
+  }
+  clear() {
+    this.#entries.length = 0;
+    this.#pendingControllerIds.length = 0;
+    this.#untaggedControllerIds.length = 0;
+    this.#callsignOrder.length = 0;
+    this.#filterCallsign = null;
+  }
+  #registerCallsign(callsign) {
+    if (!this.#callsignOrder.includes(callsign)) {
+      this.#callsignOrder.push(callsign);
+    }
+  }
+};
+var RadioChatPanel = class {
+  #opts;
+  #store = new RadioChatStore();
+  #open;
+  #unreadCount = 0;
+  #dragging = false;
+  #pointerId = null;
+  #dragOffsetX = 0;
+  #dragOffsetY = 0;
+  constructor(options) {
+    this.#opts = options;
+    this.#open = options.initialOpen ?? false;
+    this.#bindEvents();
+    this.#syncOpenUi();
+    this.#render();
+  }
+  get isOpen() {
+    return this.#open;
+  }
+  get store() {
+    return this.#store;
+  }
+  toggle() {
+    this.setOpen(!this.#open);
+    return this.#open;
+  }
+  setOpen(open) {
+    if (this.#open === open) return;
+    this.#open = open;
+    if (open) {
+      this.#unreadCount = 0;
+    }
+    this.#syncOpenUi();
+    if (open) {
+      this.#scrollToBottom();
+    }
+    this.#opts.onOpenChange?.(open);
+  }
+  addControllerMessage(text, simTimeSec, callsign = null) {
+    this.#store.addControllerMessage(text, simTimeSec, callsign);
+    this.#renderAndScroll();
+  }
+  addPendingControllerMessage(simTimeSec) {
+    this.#store.addPendingControllerMessage(simTimeSec);
+    this.#renderAndScroll();
+  }
+  recordVoiceReadback(payload, simTimeSec) {
+    this.#store.recordVoiceReadback(payload, simTimeSec);
+    if (!this.#open) {
+      this.#unreadCount += 1;
+      this.#syncUnreadBadge();
+    }
+    this.#renderAndScroll();
+  }
+  addSystemEvent(text, simTimeSec) {
+    this.#store.addSystemEvent(text, simTimeSec);
+    this.#renderAndScroll();
+  }
+  cancelPending() {
+    if (this.#store.cancelPending()) {
+      this.#render();
+    }
+  }
+  clear() {
+    this.#store.clear();
+    this.#unreadCount = 0;
+    this.#syncUnreadBadge();
+    this.#render();
+  }
+  #syncOpenUi() {
+    this.#opts.panel.hidden = !this.#open;
+    this.#opts.toggleBtn.setAttribute("aria-pressed", String(this.#open));
+    this.#opts.toggleBtn.classList.toggle("is-active", this.#open);
+    this.#syncUnreadBadge();
+  }
+  #syncUnreadBadge() {
+    if (!this.#open && this.#unreadCount > 0) {
+      this.#opts.unreadBadge.textContent = this.#unreadCount > 99 ? "99+" : String(this.#unreadCount);
+      this.#opts.unreadBadge.hidden = false;
+    } else {
+      this.#opts.unreadBadge.textContent = "";
+      this.#opts.unreadBadge.hidden = true;
+    }
+  }
+  #renderAndScroll() {
+    const list = this.#opts.messageList;
+    const isNearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+    this.#render();
+    if (isNearBottom) {
+      this.#scrollToBottom();
+    }
+  }
+  #scrollToBottom() {
+    const list = this.#opts.messageList;
+    list.scrollTop = list.scrollHeight;
+  }
+  #render() {
+    this.#renderFilterChips();
+    this.#renderMessages();
+  }
+  #renderFilterChips() {
+    const bar = this.#opts.filterBar;
+    const callsigns = this.#store.getCallsigns();
+    const active = this.#store.filterCallsign;
+    bar.textContent = "";
+    const makeChip = (label, value) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "rchat-chip";
+      const isSelected = active === value;
+      btn.classList.toggle("is-active", isSelected);
+      btn.setAttribute("aria-pressed", String(isSelected));
+      if (value !== null) {
+        btn.dataset.colorSlot = String(callsignColorSlot(value));
+      }
+      btn.textContent = label;
+      btn.addEventListener("click", () => {
+        this.#store.setFilterCallsign(value);
+        this.#render();
+        this.#scrollToBottom();
+        btn.blur();
+      });
+      return btn;
+    };
+    bar.appendChild(makeChip("All", null));
+    for (const cs of callsigns) {
+      bar.appendChild(makeChip(cs, cs));
+    }
+  }
+  #renderMessages() {
+    const list = this.#opts.messageList;
+    const visible = this.#store.getVisibleEntries();
+    list.textContent = "";
+    if (visible.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "rchat-empty";
+      empty.textContent = this.#store.filterCallsign ? `No transmissions for ${this.#store.filterCallsign} yet.` : "No radio transmissions yet. Hold Space (PTT) or wait for aircraft check-ins.";
+      list.appendChild(empty);
+      return;
+    }
+    for (const entry of visible) {
+      if (entry.kind === "system") {
+        const divider = document.createElement("div");
+        divider.className = "rchat-system";
+        const pill = document.createElement("span");
+        pill.className = "rchat-system-pill";
+        pill.textContent = `${entry.text} \xB7 ${formatSimClock(entry.simTimeSec)}`;
+        divider.appendChild(pill);
+        list.appendChild(divider);
+        continue;
+      }
+      if (entry.kind === "controller") {
+        const row2 = document.createElement("div");
+        row2.className = "rchat-row rchat-row--controller";
+        const bubble2 = document.createElement("div");
+        bubble2.className = entry.pending ? "rchat-bubble rchat-bubble--controller is-pending" : "rchat-bubble rchat-bubble--controller";
+        const meta2 = document.createElement("div");
+        meta2.className = "rchat-meta";
+        const sender2 = document.createElement("span");
+        sender2.className = "rchat-sender rchat-sender--atc";
+        sender2.textContent = entry.callsign ? `ATC \u2192 ${entry.callsign}` : "ATC";
+        const time2 = document.createElement("span");
+        time2.className = "rchat-time";
+        time2.textContent = formatSimClock(entry.simTimeSec);
+        meta2.append(sender2, time2);
+        const body2 = document.createElement("div");
+        body2.className = "rchat-text";
+        body2.textContent = entry.text;
+        bubble2.append(meta2, body2);
+        row2.appendChild(bubble2);
+        list.appendChild(row2);
+        continue;
+      }
+      const row = document.createElement("div");
+      row.className = "rchat-row rchat-row--aircraft";
+      const bubble = document.createElement("div");
+      bubble.className = entry.accepted ? "rchat-bubble rchat-bubble--aircraft" : "rchat-bubble rchat-bubble--aircraft is-rejected";
+      const meta = document.createElement("div");
+      meta.className = "rchat-meta";
+      const sender = document.createElement("span");
+      sender.className = "rchat-sender";
+      if (entry.callsign) {
+        sender.textContent = entry.callsign;
+        sender.dataset.colorSlot = String(callsignColorSlot(entry.callsign));
+      } else {
+        sender.textContent = "Station";
+      }
+      meta.appendChild(sender);
+      if (entry.commandSummary || !entry.accepted) {
+        const tag = document.createElement("span");
+        const isCheckin = entry.commandSummary === "CHECK-IN";
+        tag.className = !entry.accepted ? "rchat-tag rchat-tag--warn" : isCheckin ? "rchat-tag rchat-tag--checkin" : "rchat-tag rchat-tag--ok";
+        tag.textContent = entry.commandSummary ?? "SAY AGAIN";
+        meta.appendChild(tag);
+      }
+      const time = document.createElement("span");
+      time.className = "rchat-time";
+      time.textContent = formatSimClock(entry.simTimeSec);
+      meta.appendChild(time);
+      const body = document.createElement("div");
+      body.className = "rchat-text";
+      body.textContent = entry.text;
+      bubble.append(meta, body);
+      row.appendChild(bubble);
+      list.appendChild(row);
+    }
+  }
+  #bindEvents() {
+    this.#opts.toggleBtn.addEventListener("click", () => {
+      this.toggle();
+      this.#opts.toggleBtn.blur();
+    });
+    this.#opts.closeBtn.addEventListener("click", () => {
+      this.setOpen(false);
+    });
+    this.#opts.clearBtn.addEventListener("click", () => {
+      this.clear();
+      this.#opts.clearBtn.blur();
+    });
+    const stopPropagation = (ev) => {
+      ev.stopPropagation();
+    };
+    this.#opts.panel.addEventListener("pointerdown", stopPropagation);
+    this.#opts.panel.addEventListener("wheel", stopPropagation);
+    this.#opts.panel.addEventListener("dblclick", stopPropagation);
+    this.#opts.dragHandle.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      if (ev.target instanceof HTMLElement && ev.target.closest("button") !== null) {
+        return;
+      }
+      ev.preventDefault();
+      ev.stopPropagation();
+      const panelRect = this.#opts.panel.getBoundingClientRect();
+      this.#dragging = true;
+      this.#pointerId = ev.pointerId;
+      this.#dragOffsetX = ev.clientX - panelRect.left;
+      this.#dragOffsetY = ev.clientY - panelRect.top;
+      this.#opts.dragHandle.setPointerCapture(ev.pointerId);
+      this.#opts.panel.classList.add("is-dragging");
+    });
+    this.#opts.dragHandle.addEventListener("pointermove", (ev) => {
+      if (!this.#dragging || ev.pointerId !== this.#pointerId) return;
+      const containerRect = this.#opts.container.getBoundingClientRect();
+      const panelWidth = this.#opts.panel.offsetWidth;
+      const panelHeight = this.#opts.panel.offsetHeight;
+      const rawLeft = ev.clientX - containerRect.left - this.#dragOffsetX;
+      const rawTop = ev.clientY - containerRect.top - this.#dragOffsetY;
+      const maxLeft = Math.max(8, containerRect.width - panelWidth - 8);
+      const maxTop = Math.max(8, containerRect.height - panelHeight - 8);
+      const clampedLeft = Math.max(8, Math.min(maxLeft, rawLeft));
+      const clampedTop = Math.max(8, Math.min(maxTop, rawTop));
+      this.#opts.panel.style.left = `${Math.round(clampedLeft)}px`;
+      this.#opts.panel.style.top = `${Math.round(clampedTop)}px`;
+      this.#opts.panel.style.right = "auto";
+    });
+    const endDrag = (ev) => {
+      if (!this.#dragging || ev.pointerId !== this.#pointerId) return;
+      this.#dragging = false;
+      this.#pointerId = null;
+      this.#opts.panel.classList.remove("is-dragging");
+      try {
+        this.#opts.dragHandle.releasePointerCapture(ev.pointerId);
+      } catch {
+      }
+    };
+    this.#opts.dragHandle.addEventListener("pointerup", endDrag);
+    this.#opts.dragHandle.addEventListener("pointercancel", endDrag);
+  }
+};
+
 // client/main.ts
 function requireElement(id) {
   const el = document.getElementById(id);
@@ -3634,7 +4057,7 @@ async function fetchServerDefaults() {
       defaultVoiceModel: data.defaultVoiceModel ?? DEFAULT_SERVER_DEFAULTS.defaultVoiceModel,
       messageLineTimeoutMs: data.messageLineTimeoutMs ?? DEFAULT_SERVER_DEFAULTS.messageLineTimeoutMs,
       radarTickIntervalMs: data.radarTickIntervalMs ?? DEFAULT_SERVER_DEFAULTS.radarTickIntervalMs,
-      pttReleaseDelayMs: data.pttReleaseDelayMs ?? DEFAULT_SERVER_DEFAULTS.pttReleaseDelayMs,
+      pttReleaseDelayMs: normalizePttReleaseDelayMs(data.pttReleaseDelayMs, DEFAULT_SERVER_DEFAULTS.pttReleaseDelayMs),
       ...data.aiBackend ? {
         aiBackend: data.aiBackend
       } : {}
@@ -3778,11 +4201,11 @@ async function bootstrap() {
       messageLine.show(`ATC: ${text}`, "info");
       if (wsClient.sendClearance(text, "text", supervisorUi.selectedVoiceModel)) {
         conversationTracker.noteClearanceSent();
+        radioChat.addControllerMessage(text, simTimeSec);
       }
     }
   });
   const sttSelect = requireElement("stt-select");
-  const pttDelayInput = requireElement("ptt-delay-input");
   const convTrackingBtn = requireElement("btn-conv-tracking");
   const convDeferredBadge = requireElement("conv-deferred-badge");
   const aiStatusBadge = requireElement("ai-status-badge");
@@ -3842,6 +4265,7 @@ async function bootstrap() {
     const prefix = msg.payload.callsign ? `[${msg.payload.callsign}] ` : "";
     const heard = msg.payload.transcript ? `"${msg.payload.transcript}" \u2192 ` : "";
     messageLine.show(`${heard}${prefix}${msg.payload.pilotText}`, msg.payload.accepted ? "pilot" : "warn");
+    radioChat.recordVoiceReadback(msg.payload, simTimeSec);
     simAudio.speak(msg.payload.pilotText);
   }
   function syncConvTrackingUi(deferredCount) {
@@ -3878,7 +4302,7 @@ async function bootstrap() {
   const simAudio = new SimAudioFacade({
     voiceModel: configStore.get().voiceModel,
     sttEngine: activeSttEngine,
-    pttReleaseDelayMs: configStore.get().pttReleaseDelayMs,
+    pttReleaseDelayMs: defaults.pttReleaseDelayMs,
     onPttStateChange: (active) => {
       pttActive = active;
       conversationTracker.setPttActive(active);
@@ -3898,6 +4322,7 @@ async function bootstrap() {
       messageLine.show(`ATC (Voice): ${transcript}`, "info");
       if (wsClient.sendClearance(transcript, "speech", supervisorUi.selectedVoiceModel)) {
         conversationTracker.noteClearanceSent();
+        radioChat.addControllerMessage(transcript, simTimeSec);
       }
     },
     onAudioClip: (audioBase64, format) => {
@@ -3905,34 +4330,11 @@ async function bootstrap() {
       messageLine.show(`ATC (${aiBackend.model ?? "AI Audio"}): Transcribing\u2026`, "info");
       if (wsClient.sendAudioClearance(audioBase64, format, supervisorUi.selectedVoiceModel)) {
         conversationTracker.noteClearanceSent();
+        radioChat.addPendingControllerMessage(simTimeSec);
       }
     },
     onNotice: (text, level) => {
       messageLine.show(text, level);
-    }
-  });
-  pttDelayInput.value = String(configStore.get().pttReleaseDelayMs);
-  function commitPttDelayInput() {
-    const raw = pttDelayInput.value.trim();
-    const parsed = raw === "" ? Number.NaN : Number(raw);
-    const normalized = normalizePttReleaseDelayMs(parsed, configStore.get().pttReleaseDelayMs);
-    pttDelayInput.value = String(normalized);
-    if (normalized !== configStore.get().pttReleaseDelayMs) {
-      configStore.update({
-        pttReleaseDelayMs: normalized
-      });
-      simAudio.setPttReleaseDelayMs(normalized);
-      messageLine.show(`PTT release delay set to ${normalized} ms`, "info");
-    }
-  }
-  pttDelayInput.addEventListener("change", () => {
-    commitPttDelayInput();
-  });
-  pttDelayInput.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      commitPttDelayInput();
-      pttDelayInput.blur();
     }
   });
   const levelBands = new LevelBandSlider(requireElement("level-bands-track"), requireElement("level-bands-readout"), configStore.get().levelBand, (band) => {
@@ -3942,6 +4344,23 @@ async function bootstrap() {
     redrawDynamic();
   });
   const cheatSheet = new CheatSheetPanel(requireElement("cheatsheet-panel"), radarContainer, requireElement("btn-cheatsheet"), requireElement("cheatsheet-close"), requireElement("cheatsheet-header"));
+  const radioChat = new RadioChatPanel({
+    panel: requireElement("radio-chat-panel"),
+    container: radarContainer,
+    toggleBtn: requireElement("btn-radio-chat"),
+    unreadBadge: requireElement("radio-chat-unread"),
+    clearBtn: requireElement("radio-chat-clear"),
+    closeBtn: requireElement("radio-chat-close"),
+    dragHandle: requireElement("radio-chat-header"),
+    filterBar: requireElement("radio-chat-filters"),
+    messageList: requireElement("radio-chat-messages"),
+    initialOpen: configStore.get().radioChatOpen,
+    onOpenChange: (open) => {
+      configStore.update({
+        radioChatOpen: open
+      });
+    }
+  });
   const layerBar = new LayerBar(layerBarEl, (layerId, visible) => {
     if (visible) {
       visibleLayers.add(layerId);
@@ -4004,6 +4423,7 @@ async function bootstrap() {
   }
   function handleDisconnectCleanup(notice) {
     conversationTracker.resetSession();
+    radioChat.clear();
     simAudio.dispose();
     simState = "disconnected";
     exercises = [];
@@ -4067,6 +4487,7 @@ async function bootstrap() {
         supervisorUi.setSpeed(simSpeed);
         if (simState === "loading") {
           conversationTracker.resetSession();
+          radioChat.clear();
           bannerText = msg.payload.message ?? "Loading exercise...";
         } else if (simState === "ready") {
           conversationTracker.setSimRunning(false);
@@ -4077,14 +4498,23 @@ async function bootstrap() {
           }
         } else if (simState === "running") {
           conversationTracker.setSimRunning(true);
+          if (prevState === "ready") {
+            radioChat.addSystemEvent("Exercise started", simTimeSec);
+          } else if (prevState === "paused") {
+            radioChat.addSystemEvent("Simulation resumed", simTimeSec);
+          }
           bannerText = null;
         } else if (simState === "paused") {
           conversationTracker.setSimRunning(false);
+          radioChat.cancelPending();
+          radioChat.addSystemEvent("Simulation paused", simTimeSec);
           simAudio.stopAll();
           bannerText = "PAUSED";
           messageLine.show("Simulation paused", "warn");
         } else if (simState === "terminated") {
           conversationTracker.resetSession();
+          radioChat.cancelPending();
+          radioChat.addSystemEvent("Exercise terminated", simTimeSec);
           simAudio.stopAll();
           clearDynamicState();
           bannerText = null;
@@ -4264,8 +4694,9 @@ async function bootstrap() {
   });
   globalThis.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
-      if (cheatSheet.isOpen) {
-        cheatSheet.setOpen(false);
+      if (cheatSheet.isOpen || radioChat.isOpen) {
+        if (cheatSheet.isOpen) cheatSheet.setOpen(false);
+        if (radioChat.isOpen) radioChat.setOpen(false);
         return;
       }
       if (document.activeElement instanceof HTMLElement) {
@@ -4292,6 +4723,8 @@ async function bootstrap() {
     const key = ev.key.toLowerCase();
     if (key === "h" || ev.key === "?") {
       cheatSheet.toggle();
+    } else if (key === "c") {
+      radioChat.toggle();
     } else if (key === "i") {
       const nextTheme = configStore.get().theme === "dark" ? "daylight" : "dark";
       configStore.update({

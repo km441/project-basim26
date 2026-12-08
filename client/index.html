@@ -34,23 +34,6 @@
               <option value="browser">Browser STT</option>
             </select>
           </label>
-          <label class="ctrl-field ctrl-field--compact" for="ptt-delay-input"
-            title="Delay after releasing Space (PTT) before stopping audio recording (0–2000 ms)">
-            <span class="ctrl-label">PTT Tail</span>
-            <span class="ctrl-input-unit">
-              <input
-                id="ptt-delay-input"
-                type="number"
-                class="ctrl-input ctrl-input--delay"
-                min="0"
-                max="2000"
-                step="50"
-                value="100"
-                aria-label="PTT release delay in milliseconds"
-              />
-              <span class="ctrl-unit" aria-hidden="true">ms</span>
-            </span>
-          </label>
         </div>
 
         <div class="supervisor-group">
@@ -81,6 +64,14 @@
             disabled>Fullscreen</button>
           <button id="btn-playback" type="button" class="ctrl-btn" disabled
             title="Replay last PTT voice recording">Playback</button>
+          <button id="btn-radio-chat" type="button"
+            class="ctrl-btn ctrl-btn--chat" aria-pressed="false"
+            aria-controls="radio-chat-panel"
+            title="Toggle Radio Conversations window (C)">
+            <span>Radio Log</span>
+            <span id="radio-chat-unread" class="ctrl-unread-badge"
+              hidden></span>
+          </button>
           <button id="btn-cheatsheet" type="button" class="ctrl-btn"
             aria-pressed="false" aria-controls="cheatsheet-panel"
             title="Toggle ICAO Doc 4444 Phraseology Cheat Sheet (H)">
@@ -130,6 +121,55 @@
         <canvas id="map-canvas" class="radar-canvas"></canvas>
         <canvas id="radar-canvas"
           class="radar-canvas radar-canvas--dynamic"></canvas>
+
+        <!-- Floating Radio Conversations Chat Window (Hotkey: C) -->
+        <aside
+          id="radio-chat-panel"
+          class="rchat-panel"
+          role="dialog"
+          aria-label="Radio Conversations"
+          hidden
+        >
+          <div id="radio-chat-header" class="rchat-header"
+            title="Drag to move">
+            <span class="rchat-title">Radio Conversations</span>
+            <div class="rchat-header-actions">
+              <kbd class="cheatsheet-kbd">C</kbd>
+              <button
+                id="radio-chat-clear"
+                type="button"
+                class="rchat-header-btn"
+                title="Clear conversation history"
+              >
+                Clear
+              </button>
+              <button
+                id="radio-chat-close"
+                type="button"
+                class="cheatsheet-close"
+                aria-label="Close radio conversations window"
+                title="Close (C or Esc)"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+
+          <div
+            id="radio-chat-filters"
+            class="rchat-filters"
+            role="toolbar"
+            aria-label="Filter conversations by callsign"
+          ></div>
+
+          <div
+            id="radio-chat-messages"
+            class="rchat-messages"
+            role="log"
+            aria-live="polite"
+            aria-relevant="additions text"
+          ></div>
+        </aside>
 
         <!-- Floating ICAO Doc 4444 Phraseology Cheat Sheet (Hotkey: H) -->
         <aside

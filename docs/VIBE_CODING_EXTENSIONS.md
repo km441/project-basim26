@@ -15,7 +15,7 @@ implementation and iterative extensions remain clearly separated.
 | Track                                | Scope                                                                                                                                        | Reference                                                            |
 | :----------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
 | **Initial Implementation (Ph. 1–6)** | DMS & Snyder stereographic projection, XML map parser, dual-canvas SDD, Supervisor FSM, kinematic + offline ADS-B replay, browser STT/TTS/Keep/Play, deterministic ICAO parser, manual label deconflicting, Level Bands, layers, tests & docs. | [`ARCHITECTURE.md`](./ARCHITECTURE.md), [`IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md) |
-| **Vibe-Coded Extensions (`VC-01`–`VC-14`)** | Real-time OpenSky ADS-B feed, local Ollama/Gemma 4 NLU & native audio STT, ICAO pseudo-pilot & strict mode, DFS identification, initial-contact guard & radio-check phraseology, floating cheat sheet, configurable PTT release tail, optional advanced client-side conversation tracking, 3-layer anti-hallucination guardrails, and UX refinements discovered during live radio/radar testing. | This document |
+| **Vibe-Coded Extensions (`VC-01`–`VC-15`)** | Real-time OpenSky ADS-B feed, local Ollama/Gemma 4 NLU & native audio STT, ICAO pseudo-pilot & strict mode, DFS identification, initial-contact guard & radio-check phraseology, floating cheat sheet, configurable PTT release tail (`config.json`), optional advanced client-side conversation tracking, 3-layer anti-hallucination guardrails, floating chat-style radio conversation log, and UX refinements discovered during live radio/radar testing. | This document |
 
 > **Design Invariant**: Every extension preserves the baseline's **zero-plugin,
 > zero-external-bundler, offline-capable** architecture. Local AI (Ollama /
@@ -24,7 +24,7 @@ implementation and iterative extensions remain clearly separated.
 
 ---
 
-## 2. At a Glance (`VC-01` – `VC-14`)
+## 2. At a Glance (`VC-01` – `VC-15`)
 
 - **`VC-01`**: Keep VRR speech transcripts out of the manual fallback text input
 - **`VC-02`**: Realistic staggered pilot check-ins (entering flights only)
@@ -40,10 +40,11 @@ implementation and iterative extensions remain clearly separated.
 - **`VC-12`**: Configurable client-side PTT release delay (`100 ms` default, `0–2000 ms`) to prevent trailing-syllable clipping
 - **`VC-13`**: Optional **Advanced client side conversation tracking** UI toggle to postpone initial radio contacts while the trainee is talking or mid-exchange
 - **`VC-14`**: 3-layer anti-hallucination pipeline (client silence gate + conservative Gemma prompt + transcript & action-keyword grounding)
+- **`VC-15`**: Floating chat-style **Radio Conversations** window (`c` hotkey / **Radio Log** toolbar button)
 
 ---
 
-## 3. Detailed Requirements Catalog (`VC-01` – `VC-14`)
+## 3. Detailed Requirements Catalog (`VC-01` – `VC-15`)
 
 ### `VC-01` — Keep VRR Speech Transcripts Out of Fallback Text Input
 - **Motivation**: Pre-filling recognized Push-to-Talk transcripts into the manual
@@ -252,20 +253,17 @@ implementation and iterative extensions remain clearly separated.
   still finishing the final syllable or digit of a clearance, causing clipped
   audio and misrecognitions.
 - **Behavior**:
-  - Adds a configurable `pttReleaseDelayMs` setting (`default: 100 ms`, clamped
-    to `0–2000 ms`) persisted in `ConfigStore` (`localStorage`) and advertised
-    in `ServerDefaults` (`/api/config`).
+  - Configured via root `config.json` (`"pttReleaseDelayMs": 100`, clamped to
+    `0–2000 ms`) and served to the client through `GET /api/config` (changes
+    take effect on browser refresh without restarting the server).
   - Delays stopping both `MediaRecorder` (AI Audio / Playback) and browser
     `SpeechRecognition` after releasing `Space` by `pttReleaseDelayMs`.
   - Re-pressing `Space` during the release tail cancels the pending stop and
     continues recording seamlessly; `stopAll()` / `dispose()` (pause, terminate,
     disconnect) cancels the timer and stops immediately.
-  - Exposed via the **PTT Tail** (`ms`) numeric input next to **STT** in the
-    top supervisor bar.
-- **Files**: `shared/types.ts`, `server/http-server.ts`,
-  `client/config/config-store.ts`, `client/audio/sim-audio.ts`,
-  `client/index.html`, `client/styles/radar.css`, `client/main.ts`,
-  `tests/sim_audio_test.ts`, `tests/xml_map_parser_test.ts`.
+- **Files**: `config.json`, `server/config.ts`, `server/http-server.ts`,
+  `server/main.ts`, `shared/types.ts`, `client/audio/sim-audio.ts`,
+  `client/main.ts`, `tests/sim_audio_test.ts`, `tests/xml_map_parser_test.ts`.
 
 ---
 
@@ -323,6 +321,36 @@ implementation and iterative extensions remain clearly separated.
 
 ---
 
+### `VC-15` — Floating Chat-Style Radio Conversations Window (`c` Hotkey)
+- **Motivation**: The single-line Message Line auto-clears after 6 seconds,
+  making it hard for trainees and instructors to review ongoing multi-aircraft
+  radio exchanges or debrief after an exercise.
+- **Behavior**:
+  - Draggable, resizable floating overlay inside `#radar-container` (default
+    top-left so it sits cleanly alongside the top-right Phraseology cheat sheet
+    and remains usable in Maximize mode `m`), toggled via the **Radio Log**
+    toolbar button (with live unread counter badge when closed) or the `c`
+    hotkey (`Escape` closes it; open/closed state persisted in `localStorage`).
+  - Telegram / iMessage-style layout: controller transmissions right-aligned in
+    accent-tinted bubbles; aircraft transmissions left-aligned with consistent
+    per-callsign colors, sim-clock timestamps (`HH:MM:SS`), compact status/
+    clearance tags (`CHECK-IN`, `IDENT`, `FL280`, or amber rejection tint), and
+    centered session dividers (`Exercise started`, `Simulation paused`,
+    `Exercise terminated`).
+  - Unified VHF frequency stream with horizontal callsign filter chips (`All`,
+    `AFR324`, `DLH15X`, …); back-fills callsigns onto preceding controller
+    bubbles so filtering isolates both sides of the conversation.
+  - In AI Audio mode, immediately shows a pulsing `"Transcribing…"` controller
+    bubble that updates in-place with Gemma 4's verbatim transcript once ready.
+  - Keeps transcript after `Terminate` for debriefing, clears automatically on
+    loading a new exercise or disconnecting, and includes a header `Clear`
+    button.
+- **Files**: `client/ui/radio-chat.ts`, `client/index.html`,
+  `client/styles/radar.css`, `client/main.ts`, `client/config/config-store.ts`,
+  `shared/types.ts`, `tests/radio_chat_test.ts`, `tests/xml_map_parser_test.ts`.
+
+---
+
 ## 4. Additional Files Beyond `docs/IMPLEMENTATION_PLAN.md`
 
 | File | Introduced By | Purpose |
@@ -335,9 +363,13 @@ implementation and iterative extensions remain clearly separated.
 | `client/audio/wav-encoder.ts` | `VC-09` | Zero-dependency 16 kHz mono PCM16 WAV encoder |
 | `tests/adsb_live_test.ts` | `VC-03` | Unit tests for live OpenSky polling, filtering, and backoff |
 | `tests/ollama_nlu_test.ts` | `VC-04`–`VC-10` | Unit & session tests for Ollama NLU, strict ICAO, WAV & audio STT |
+| `config.json` | `VC-12` | File-based client/server configuration (e.g. `pttReleaseDelayMs`) |
+| `server/config.ts` | `VC-12` | Safe `config.json` loader & validator with defaults fallback |
 | `tests/sim_audio_test.ts` | `VC-12` | Unit tests for `SimAudioFacade` configurable PTT release delay |
 | `client/audio/conversation-tracker.ts` | `VC-13` | Client-side conversation state tracker postponing initial check-ins |
 | `tests/conversation_tracker_test.ts` | `VC-13` | Unit tests for `ConversationTracker` deferral, FIFO drain, pause & flush |
+| `client/ui/radio-chat.ts` | `VC-15` | Pure `RadioChatStore` + draggable floating chat-style `RadioChatPanel` |
+| `tests/radio_chat_test.ts` | `VC-15` | Unit tests for `RadioChatStore` pending resolution, filtering & lifecycle |
 
 ## 5. Environment Variables Added by Extensions
 

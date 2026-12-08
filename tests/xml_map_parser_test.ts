@@ -14,6 +14,11 @@ import {
   MinimalXmlAdapter,
   parseRadarMapXml,
 } from "../client/map/xml-map-parser.ts";
+import {
+  DEFAULT_SERVER_CONFIG,
+  loadServerConfig,
+  parseServerConfigJson,
+} from "../server/config.ts";
 import { NAUTICAL_MILE_METERS } from "../shared/projection/stereographic.ts";
 
 Deno.test("XML map parser: parses maps/langen-training.xml with all 8 primitives and 7 layers", async () => {
@@ -192,14 +197,14 @@ Deno.test("ConfigStore: persists theme, layers, and viewport cleanly without clo
   const store = new ConfigStore(DEFAULT_SERVER_DEFAULTS, storage);
   assertEquals(store.get().theme, "dark");
   assertEquals(store.get().showDescriptions, true);
-  assertEquals(store.get().pttReleaseDelayMs, 100);
   assertEquals(store.get().advancedConversationTracking, false);
+  assertEquals(store.get().radioChatOpen, false);
 
   store.update({
     theme: "daylight",
     showDescriptions: false,
-    pttReleaseDelayMs: 250,
     advancedConversationTracking: true,
+    radioChatOpen: true,
   });
   store.setViewport("langen-training", {
     centerX: 1200,
@@ -216,8 +221,8 @@ Deno.test("ConfigStore: persists theme, layers, and viewport cleanly without clo
   const reloaded = new ConfigStore(DEFAULT_SERVER_DEFAULTS, storage);
   assertEquals(reloaded.get().theme, "daylight");
   assertEquals(reloaded.get().showDescriptions, false);
-  assertEquals(reloaded.get().pttReleaseDelayMs, 250);
   assertEquals(reloaded.get().advancedConversationTracking, true);
+  assertEquals(reloaded.get().radioChatOpen, true);
   assertEquals(reloaded.getMapConfig("langen-training")?.visibleLayers, [
     "BASIC",
     "CTR",
@@ -228,16 +233,48 @@ Deno.test("ConfigStore: persists theme, layers, and viewport cleanly without clo
     scale: 0.003,
   });
 
-  // Out-of-range PTT release delay is clamped cleanly
-  reloaded.update({ pttReleaseDelayMs: 5000 });
-  assertEquals(reloaded.get().pttReleaseDelayMs, 2000);
-  reloaded.update({ pttReleaseDelayMs: -10 });
-  assertEquals(reloaded.get().pttReleaseDelayMs, 0);
-
   // Corrupted JSON falls back safely to defaults
   storage.setItem("atc-radar:v1:config", "{corrupt-json");
   const recovered = new ConfigStore(DEFAULT_SERVER_DEFAULTS, storage);
   assertEquals(recovered.get().theme, "dark");
-  assertEquals(recovered.get().pttReleaseDelayMs, 100);
   assertEquals(recovered.get().advancedConversationTracking, false);
+  assertEquals(recovered.get().radioChatOpen, false);
+});
+
+Deno.test("Server config.json loader: loads config.json, clamps pttReleaseDelayMs, and falls back safely", async () => {
+  // Loads repo root config.json
+  const fromDisk = await loadServerConfig(Deno.cwd());
+  assertEquals(fromDisk.pttReleaseDelayMs, 100);
+  assertEquals(
+    fromDisk.defaultExerciseId,
+    DEFAULT_SERVER_CONFIG.defaultExerciseId,
+  );
+
+  // Valid custom value & clamping
+  assertEquals(
+    parseServerConfigJson(JSON.stringify({ pttReleaseDelayMs: 250 }))
+      .pttReleaseDelayMs,
+    250,
+  );
+  assertEquals(
+    parseServerConfigJson(JSON.stringify({ pttReleaseDelayMs: 5000 }))
+      .pttReleaseDelayMs,
+    2000,
+  );
+  assertEquals(
+    parseServerConfigJson(JSON.stringify({ pttReleaseDelayMs: -15 }))
+      .pttReleaseDelayMs,
+    0,
+  );
+
+  // Malformed JSON or missing directory falls back cleanly to defaults
+  assertEquals(
+    parseServerConfigJson("{broken").pttReleaseDelayMs,
+    DEFAULT_SERVER_CONFIG.pttReleaseDelayMs,
+  );
+  const missing = await loadServerConfig("/nonexistent-dir-for-config-test");
+  assertEquals(
+    missing.pttReleaseDelayMs,
+    DEFAULT_SERVER_CONFIG.pttReleaseDelayMs,
+  );
 });

@@ -7,7 +7,8 @@ import {
   probeOllamaAvailability,
   readOllamaConfigFromEnv,
 } from "./ai/ollama-nlu.ts";
-import { createHttpHandler, DEFAULT_SERVER_CONFIG } from "./http-server.ts";
+import { DEFAULT_SERVER_CONFIG, loadServerConfig } from "./config.ts";
+import { createHttpHandler } from "./http-server.ts";
 import type { AdsbLiveOptions } from "./sim/adsb-live.ts";
 import { ExerciseLoader } from "./sim/exercise-loader.ts";
 import type { ClearanceLogEntry, ClearanceParserFn } from "./sim/session.ts";
@@ -54,8 +55,9 @@ export async function createAppHandler(
     rootDir,
     options.liveOptions,
   );
+  const fileConfig = await loadServerConfig(rootDir, DEFAULT_SERVER_CONFIG);
   const defaults: ServerDefaults = {
-    ...DEFAULT_SERVER_CONFIG,
+    ...fileConfig,
     aiBackend: buildAiBackendInfo(options.aiNluStatus),
   };
 

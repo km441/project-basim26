@@ -279,8 +279,8 @@ export interface ClientConfig {
   readonly lastExerciseId: string;
   readonly voiceModel: string;
   readonly sttEngine: SttEngine;
-  readonly pttReleaseDelayMs: number;
   readonly advancedConversationTracking: boolean;
+  readonly radioChatOpen: boolean;
   readonly theme: ThemeMode;
   readonly showSpeedVector: boolean;
   readonly showDescriptions: boolean;
