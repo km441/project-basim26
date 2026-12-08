@@ -82,6 +82,7 @@ export class SupervisorUi {
       ? selectedId
       : exercises[0].id;
     sel.value = match;
+    this.#syncExerciseTitle();
     return match;
   }
 
@@ -92,6 +93,19 @@ export class SupervisorUi {
     opt.value = "";
     opt.textContent = "Disconnected";
     sel.appendChild(opt);
+    sel.title = "";
+  }
+
+  #syncExerciseTitle(): void {
+    const sel = this.#refs.exerciseSelect;
+    const selected = sel.selectedOptions[0];
+    if (!selected) {
+      sel.title = "";
+      return;
+    }
+    const label = selected.textContent ?? "";
+    const desc = selected.title;
+    sel.title = desc ? `${label} — ${desc}` : label;
   }
 
   setVoiceModel(voiceModel: string): void {
@@ -136,6 +150,7 @@ export class SupervisorUi {
     });
 
     this.#refs.exerciseSelect.addEventListener("change", () => {
+      this.#syncExerciseTitle();
       this.#callbacks.onSelectExercise(this.#refs.exerciseSelect.value);
       this.#refs.exerciseSelect.blur();
     });

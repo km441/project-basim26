@@ -3165,6 +3165,7 @@ var SupervisorUi = class {
     }
     const match = selectedId && exercises.some((e) => e.id === selectedId) ? selectedId : exercises[0].id;
     sel.value = match;
+    this.#syncExerciseTitle();
     return match;
   }
   clearExercises() {
@@ -3174,6 +3175,18 @@ var SupervisorUi = class {
     opt.value = "";
     opt.textContent = "Disconnected";
     sel.appendChild(opt);
+    sel.title = "";
+  }
+  #syncExerciseTitle() {
+    const sel = this.#refs.exerciseSelect;
+    const selected = sel.selectedOptions[0];
+    if (!selected) {
+      sel.title = "";
+      return;
+    }
+    const label = selected.textContent ?? "";
+    const desc = selected.title;
+    sel.title = desc ? `${label} \u2014 ${desc}` : label;
   }
   setVoiceModel(voiceModel) {
     const sel = this.#refs.voiceSelect;
@@ -3212,6 +3225,7 @@ var SupervisorUi = class {
       }
     });
     this.#refs.exerciseSelect.addEventListener("change", () => {
+      this.#syncExerciseTitle();
       this.#callbacks.onSelectExercise(this.#refs.exerciseSelect.value);
       this.#refs.exerciseSelect.blur();
     });

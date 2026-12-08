@@ -167,15 +167,15 @@ body {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  padding: 6px 10px;
+  gap: 6px 8px;
+  padding: 5px 10px;
   background: transparent;
 }
 
 .supervisor-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .supervisor-group--right {
@@ -185,11 +185,11 @@ body {
 .ctrl-field {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
 }
 
 .ctrl-label {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -213,20 +213,32 @@ body {
 }
 
 .ctrl-select {
-  padding: 0 8px;
-  min-width: 150px;
+  padding: 0 6px;
+  min-width: 110px;
+  text-overflow: ellipsis;
+}
+
+.ctrl-select--exercise {
+  min-width: 140px;
+  max-width: clamp(180px, 13vw, 260px);
+}
+
+.ctrl-select--voice {
+  min-width: 104px;
+  max-width: 118px;
 }
 
 .ctrl-select--narrow {
-  min-width: 58px;
+  min-width: 50px;
 }
 
 .ctrl-select--stt {
-  min-width: 118px;
+  min-width: 100px;
+  max-width: clamp(132px, 9.5vw, 190px);
 }
 
 .ctrl-btn {
-  padding: 0 10px;
+  padding: 0 8px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
