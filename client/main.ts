@@ -8,8 +8,10 @@ import {
   type AircraftState,
   type ExerciseSummary,
   type LevelBand,
+  nextThemePreference,
   normalizePttReleaseDelayMs,
   type ParsedMap,
+  resolveThemeMode,
   type ServerDefaults,
   type SimState,
   type SttEngine,
@@ -95,6 +97,8 @@ async function fetchMapXml(mapId: string): Promise<string> {
 
 async function bootstrap(): Promise<void> {
   const appShell = requireElement<HTMLDivElement>("app-shell");
+  const topChrome = requireElement<HTMLElement>("top-chrome");
+  const bottomChrome = requireElement<HTMLElement>("bottom-chrome");
   const radarContainer = requireElement<HTMLElement>("radar-container");
   const mapCanvas = requireElement<HTMLCanvasElement>("map-canvas");
   const radarCanvas = requireElement<HTMLCanvasElement>("radar-canvas");
@@ -128,6 +132,8 @@ async function bootstrap(): Promise<void> {
   let pttActive = false;
   let ttsActive = false;
   let hasStoredRecording = false;
+  let hudTopInset = 0;
+  let hudBottomInset = 0;
   let dpr = globalThis.devicePixelRatio || 1;
   let saveViewportTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
 
@@ -147,16 +153,74 @@ async function bootstrap(): Promise<void> {
     getDynamicRenderCount: () => dynamicRenderer.renderCount,
   };
 
-  function applyTheme(mode: ThemeMode): void {
-    document.documentElement.dataset.theme = mode;
+  const themeBtn = requireElement<HTMLButtonElement>("btn-theme");
+  const darkMediaQuery = typeof globalThis.matchMedia === "function"
+    ? globalThis.matchMedia("(prefers-color-scheme: dark)")
+    : null;
+  let systemPrefersDark = darkMediaQuery ? darkMediaQuery.matches : true;
+
+  function getEffectiveTheme(): ThemeMode {
+    return resolveThemeMode(configStore.get().theme, systemPrefersDark);
   }
+
+  function syncThemeUi(): void {
+    const pref = configStore.get().theme;
+    const effective = getEffectiveTheme();
+    document.documentElement.dataset.theme = effective;
+
+    const isManual = pref !== "system";
+    themeBtn.setAttribute("aria-pressed", String(isManual));
+    themeBtn.classList.toggle("is-active", isManual);
+
+    if (pref === "system") {
+      const sysLabel = effective === "daylight" ? "Light" : "Dark";
+      themeBtn.textContent = "◐ Auto";
+      themeBtn.title =
+        `Theme: Auto (following system ${sysLabel} mode) — Click to override manually (I)`;
+    } else if (pref === "daylight") {
+      themeBtn.textContent = "☀ Light";
+      themeBtn.title =
+        "Theme: Light (manual override) — Click to switch or return to Auto (I)";
+    } else {
+      themeBtn.textContent = "☾ Dark";
+      themeBtn.title =
+        "Theme: Dark (manual override) — Click to switch or return to Auto (I)";
+    }
+  }
+
+  themeBtn.addEventListener("click", () => {
+    const nextPref = nextThemePreference(
+      configStore.get().theme,
+      systemPrefersDark,
+    );
+    configStore.update({ theme: nextPref });
+    syncThemeUi();
+    redrawAll();
+    themeBtn.blur();
+
+    const effective = getEffectiveTheme();
+    const label = nextPref === "system"
+      ? `Auto (${effective === "daylight" ? "Light" : "Dark"})`
+      : effective === "daylight"
+      ? "Light (manual override)"
+      : "Dark (manual override)";
+    messageLine.show(`Display theme: ${label}`, "info");
+  });
+
+  darkMediaQuery?.addEventListener("change", (ev: MediaQueryListEvent) => {
+    systemPrefersDark = ev.matches;
+    syncThemeUi();
+    if (configStore.get().theme === "system") {
+      redrawAll();
+    }
+  });
 
   function redrawStatic(): void {
     const cfg = configStore.get();
     staticRenderer.render(viewport, {
       map: currentMap,
       visibleLayers,
-      theme: getRadarTheme(cfg.theme),
+      theme: getRadarTheme(getEffectiveTheme()),
       showDescriptions: cfg.showDescriptions,
       dpr,
     });
@@ -174,7 +238,7 @@ async function bootstrap(): Promise<void> {
       draggedCallsign,
       showSpeedVector: cfg.showSpeedVector,
       levelBand: cfg.levelBand,
-      theme: getRadarTheme(cfg.theme),
+      theme: getRadarTheme(getEffectiveTheme()),
       dpr,
       showClock,
       simTimeSec,
@@ -182,7 +246,32 @@ async function bootstrap(): Promise<void> {
       pttActive,
       ttsActive,
       bannerText,
+      hudTopInset,
+      hudBottomInset,
     });
+  }
+
+  function syncChromeInsets(redraw = true): void {
+    const isMax = appShell.classList.contains("is-maximized");
+    hudTopInset = isMax
+      ? 0
+      : Math.ceil(topChrome.getBoundingClientRect().height);
+    hudBottomInset = isMax
+      ? 0
+      : Math.ceil(bottomChrome.getBoundingClientRect().height);
+    document.documentElement.style.setProperty(
+      "--chrome-top-inset",
+      `${hudTopInset}px`,
+    );
+    document.documentElement.style.setProperty(
+      "--chrome-bottom-inset",
+      `${hudBottomInset}px`,
+    );
+    cheatSheet?.clampIntoBounds();
+    radioChat?.clampIntoBounds();
+    if (redraw) {
+      redrawDynamic();
+    }
   }
 
   function redrawAll(): void {
@@ -441,12 +530,15 @@ async function bootstrap(): Promise<void> {
     },
   );
 
+  const getSafeInsets = () => ({ top: hudTopInset, bottom: hudBottomInset });
+
   const cheatSheet = new CheatSheetPanel(
     requireElement<HTMLElement>("cheatsheet-panel"),
     radarContainer,
     requireElement<HTMLButtonElement>("btn-cheatsheet"),
     requireElement<HTMLButtonElement>("cheatsheet-close"),
     requireElement<HTMLElement>("cheatsheet-header"),
+    getSafeInsets,
   );
 
   const radioChat = new RadioChatPanel({
@@ -463,6 +555,7 @@ async function bootstrap(): Promise<void> {
     onOpenChange: (open) => {
       configStore.update({ radioChatOpen: open });
     },
+    getInsets: getSafeInsets,
   });
 
   const layerBar = new LayerBar(layerBarEl, (layerId, visible) => {
@@ -835,7 +928,7 @@ async function bootstrap(): Promise<void> {
       }
       if (appShell.classList.contains("is-maximized")) {
         appShell.classList.remove("is-maximized");
-        syncCanvasSize();
+        syncChromeInsets();
       }
       return;
     }
@@ -860,15 +953,17 @@ async function bootstrap(): Promise<void> {
     } else if (key === "c") {
       radioChat.toggle();
     } else if (key === "i") {
-      const nextTheme: ThemeMode = configStore.get().theme === "dark"
+      const nextTheme: ThemeMode = getEffectiveTheme() === "dark"
         ? "daylight"
         : "dark";
       configStore.update({ theme: nextTheme });
-      applyTheme(nextTheme);
+      syncThemeUi();
       redrawAll();
       messageLine.show(
-        `Display mode: ${
-          nextTheme === "daylight" ? "Daylight (Positive)" : "Dark (Negative)"
+        `Display theme: ${
+          nextTheme === "daylight"
+            ? "Light (manual override)"
+            : "Dark (manual override)"
         }`,
         "info",
       );
@@ -884,7 +979,7 @@ async function bootstrap(): Promise<void> {
       messageLine.show(`Speed vectors: ${nextVec ? "ON" : "OFF"}`, "info");
     } else if (key === "m") {
       appShell.classList.toggle("is-maximized");
-      syncCanvasSize();
+      syncChromeInsets();
     }
   });
 
@@ -906,18 +1001,22 @@ async function bootstrap(): Promise<void> {
     simAudio.dispose();
   });
 
-  // Apply initial theme, Supervisor UI state, and canvas dimensions
-  applyTheme(configStore.get().theme);
+  // Apply initial theme, Supervisor UI state, safe insets, and canvas dimensions
+  syncThemeUi();
   supervisorUi.clearExercises();
   supervisorUi.setVoiceModel(configStore.get().voiceModel);
   syncAiAndSttUi();
   syncSupervisorUi();
+  syncChromeInsets(false);
   syncCanvasSize();
 
   const resizeObserver = new ResizeObserver(() => {
+    syncChromeInsets(false);
     syncCanvasSize();
   });
   resizeObserver.observe(radarContainer);
+  resizeObserver.observe(topChrome);
+  resizeObserver.observe(bottomChrome);
 
   messageLine.show(
     "Click Connect to establish connection with the ATC Simulation Server",

@@ -236,6 +236,37 @@ export type SimState =
 
 export type ThemeMode = "dark" | "daylight";
 
+export type ThemePreference = "system" | ThemeMode;
+
+/** Resolve a user theme preference against the OS `prefers-color-scheme` state. */
+export function resolveThemeMode(
+  preference: ThemePreference,
+  systemPrefersDark: boolean,
+): ThemeMode {
+  if (preference === "system") {
+    return systemPrefersDark ? "dark" : "daylight";
+  }
+  return preference;
+}
+
+/**
+ * Advance the manual theme override toggle cleanly across all 3 states
+ * (`system`, `daylight`, `dark`) such that clicking from `system` always
+ * switches immediately to the opposite visual mode.
+ */
+export function nextThemePreference(
+  current: ThemePreference,
+  systemPrefersDark: boolean,
+): ThemePreference {
+  if (current === "system") {
+    return systemPrefersDark ? "daylight" : "dark";
+  }
+  if (current === "daylight") {
+    return systemPrefersDark ? "dark" : "system";
+  }
+  return systemPrefersDark ? "system" : "daylight";
+}
+
 export type SttEngine = "browser" | "ai-audio";
 
 export interface AiBackendInfo {
@@ -281,7 +312,7 @@ export interface ClientConfig {
   readonly sttEngine: SttEngine;
   readonly advancedConversationTracking: boolean;
   readonly radioChatOpen: boolean;
-  readonly theme: ThemeMode;
+  readonly theme: ThemePreference;
   readonly showSpeedVector: boolean;
   readonly showDescriptions: boolean;
   readonly levelBand: LevelBand;

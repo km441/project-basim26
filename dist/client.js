@@ -17,6 +17,21 @@ function canvasIJ(i, j) {
     j
   };
 }
+function resolveThemeMode(preference, systemPrefersDark) {
+  if (preference === "system") {
+    return systemPrefersDark ? "dark" : "daylight";
+  }
+  return preference;
+}
+function nextThemePreference(current, systemPrefersDark) {
+  if (current === "system") {
+    return systemPrefersDark ? "daylight" : "dark";
+  }
+  if (current === "daylight") {
+    return systemPrefersDark ? "dark" : "system";
+  }
+  return systemPrefersDark ? "system" : "daylight";
+}
 var DEFAULT_PTT_RELEASE_DELAY_MS = 100;
 var MIN_PTT_RELEASE_DELAY_MS = 0;
 var MAX_PTT_RELEASE_DELAY_MS = 2e3;
@@ -948,7 +963,7 @@ function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function parseTheme(value, fallback) {
-  return value === "dark" || value === "daylight" ? value : fallback;
+  return value === "system" || value === "dark" || value === "daylight" ? value : fallback;
 }
 function parseSttEngine(value, fallback) {
   return value === "browser" || value === "ai-audio" ? value : fallback;
@@ -1071,7 +1086,7 @@ var ConfigStore = class {
       sttEngine: this.#defaults.aiBackend?.audioCapable ? "ai-audio" : "browser",
       advancedConversationTracking: false,
       radioChatOpen: false,
-      theme: "dark",
+      theme: "system",
       showSpeedVector: true,
       showDescriptions: true,
       levelBand: {
@@ -2152,12 +2167,14 @@ var DynamicRadarRenderer = class {
         this.#drawAircraft(ac, projection, viewport, state);
       }
     }
+    const topInset = Math.max(0, state.hudTopInset ?? 0);
+    const bottomInset = Math.max(0, state.hudBottomInset ?? 0);
     if (state.showClock) {
-      this.#drawClock(viewport, state.simTimeSec, state.speed, theme);
+      this.#drawClock(viewport, state.simTimeSec, state.speed, theme, bottomInset);
     }
-    this.#drawAudioIndicators(viewport, state.pttActive, state.ttsActive, theme, dpr);
+    this.#drawAudioIndicators(viewport, state.pttActive, state.ttsActive, theme, dpr, bottomInset);
     if (state.bannerText) {
-      this.#drawBanner(viewport, state.bannerText, theme);
+      this.#drawBanner(viewport, state.bannerText, theme, topInset);
     }
   }
   #drawAircraft(ac, projection, viewport, state) {
@@ -2248,7 +2265,7 @@ var DynamicRadarRenderer = class {
     });
     ctx.restore();
   }
-  #drawClock(viewport, simTimeSec, speed, theme) {
+  #drawClock(viewport, simTimeSec, speed, theme, bottomInset) {
     const ctx = this.#ctx;
     ctx.save();
     ctx.font = CLOCK_FONT;
@@ -2256,13 +2273,13 @@ var DynamicRadarRenderer = class {
     ctx.textAlign = "left";
     ctx.fillStyle = theme.clockText;
     const suffix = speed > 1 ? `  [${speed}x]` : "";
-    ctx.fillText(`${formatSimClock(simTimeSec)}${suffix}`, 14, viewport.cssHeight - 12);
+    ctx.fillText(`${formatSimClock(simTimeSec)}${suffix}`, 14, viewport.cssHeight - bottomInset - 12);
     ctx.restore();
   }
-  #drawAudioIndicators(viewport, pttActive, ttsActive, theme, dpr) {
+  #drawAudioIndicators(viewport, pttActive, ttsActive, theme, dpr, bottomInset) {
     const ctx = this.#ctx;
     const size = 14;
-    const y = viewport.cssHeight - size - 12;
+    const y = viewport.cssHeight - bottomInset - size - 12;
     const ttsX = viewport.cssWidth - size - 14;
     const pttX = ttsX - size - 36;
     ctx.save();
@@ -2279,7 +2296,7 @@ var DynamicRadarRenderer = class {
     ctx.fillRect(snapPixel(ttsX, dpr), snapPixel(y, dpr), size, size);
     ctx.restore();
   }
-  #drawBanner(viewport, text, theme) {
+  #drawBanner(viewport, text, theme, topInset) {
     const ctx = this.#ctx;
     ctx.save();
     ctx.font = BANNER_FONT;
@@ -2288,7 +2305,7 @@ var DynamicRadarRenderer = class {
     const boxW = Math.max(200, Math.ceil(metrics.width) + padX * 2);
     const boxH = 44;
     const x = Math.round((viewport.cssWidth - boxW) / 2);
-    const y = Math.round(viewport.cssHeight * 0.14);
+    const y = Math.max(topInset + 18, Math.round(viewport.cssHeight * 0.14));
     ctx.fillStyle = theme.bannerBg;
     ctx.strokeStyle = theme.bannerBorder;
     ctx.lineWidth = 1.5;
@@ -2508,23 +2525,23 @@ var DARK_THEME = {
 };
 var DAYLIGHT_THEME = {
   mode: "daylight",
-  canvasBg: "#f4f1e1",
-  mapLine: "#a4a89c",
-  sectorPolygon: "#7c9150",
-  fixSymbol: "#5f6e62",
-  airportSymbol: "#4d6475",
-  runway: "#4b5563",
-  navaidSymbol: "#586d7e",
-  airspaceRing: "#758c64",
-  mapLabel: "#5e675e",
-  aircraftInBand: "#1e6bb8",
-  aircraftDimmed: "rgba(30, 107, 184, 0.32)",
+  canvasBg: "#eaf1f8",
+  mapLine: "#9ab3ca",
+  sectorPolygon: "#548257",
+  fixSymbol: "#446e92",
+  airportSymbol: "#335c81",
+  runway: "#334e68",
+  navaidSymbol: "#496d8d",
+  airspaceRing: "#5a8460",
+  mapLabel: "#4a6580",
+  aircraftInBand: "#0369a1",
+  aircraftDimmed: "rgba(3, 105, 161, 0.32)",
   aircraftHovered: "#d97706",
-  clockText: "#2b3036",
-  bannerBg: "rgba(244, 241, 225, 0.94)",
-  bannerBorder: "#1e6bb8",
-  bannerText: "#1e293b",
-  indicatorIdle: "#a8adb5",
+  clockText: "#0f2942",
+  bannerBg: "rgba(234, 241, 248, 0.94)",
+  bannerBorder: "#0284c7",
+  bannerText: "#0d2238",
+  indicatorIdle: "#9db3c8",
   indicatorPtt: "#dc2626",
   indicatorTts: "#16a34a"
 };
@@ -3242,17 +3259,23 @@ var CheatSheetPanel = class {
   #toggleBtn;
   #closeBtn;
   #dragHandle;
+  #getInsets;
   #open = false;
+  #hasCustomPos = false;
   #dragging = false;
   #pointerId = null;
   #dragOffsetX = 0;
   #dragOffsetY = 0;
-  constructor(panel, container, toggleBtn, closeBtn, dragHandle) {
+  constructor(panel, container, toggleBtn, closeBtn, dragHandle, getInsets = () => ({
+    top: 0,
+    bottom: 0
+  })) {
     this.#panel = panel;
     this.#container = container;
     this.#toggleBtn = toggleBtn;
     this.#closeBtn = closeBtn;
     this.#dragHandle = dragHandle;
+    this.#getInsets = getInsets;
     this.#bindEvents();
     this.#syncUi();
   }
@@ -3267,6 +3290,25 @@ var CheatSheetPanel = class {
     if (this.#open === open) return;
     this.#open = open;
     this.#syncUi();
+    if (open) {
+      this.clampIntoBounds();
+    }
+  }
+  /** Re-clamp a dragged panel inside the safe area between floating bars. */
+  clampIntoBounds() {
+    if (!this.#open || !this.#hasCustomPos) return;
+    const containerRect = this.#container.getBoundingClientRect();
+    const panelRect = this.#panel.getBoundingClientRect();
+    const insets = this.#getInsets();
+    const minLeft = 8;
+    const maxLeft = Math.max(minLeft, containerRect.width - panelRect.width - 8);
+    const minTop = insets.top + 8;
+    const maxTop = Math.max(minTop, containerRect.height - insets.bottom - panelRect.height - 8);
+    const curLeft = panelRect.left - containerRect.left;
+    const curTop = panelRect.top - containerRect.top;
+    this.#panel.style.left = `${Math.round(Math.max(minLeft, Math.min(maxLeft, curLeft)))}px`;
+    this.#panel.style.top = `${Math.round(Math.max(minTop, Math.min(maxTop, curTop)))}px`;
+    this.#panel.style.right = "auto";
   }
   #syncUi() {
     this.#panel.hidden = !this.#open;
@@ -3306,12 +3348,15 @@ var CheatSheetPanel = class {
       const containerRect = this.#container.getBoundingClientRect();
       const panelWidth = this.#panel.offsetWidth;
       const panelHeight = this.#panel.offsetHeight;
+      const insets = this.#getInsets();
       const rawLeft = ev.clientX - containerRect.left - this.#dragOffsetX;
       const rawTop = ev.clientY - containerRect.top - this.#dragOffsetY;
       const maxLeft = Math.max(8, containerRect.width - panelWidth - 8);
-      const maxTop = Math.max(8, containerRect.height - panelHeight - 8);
+      const minTop = insets.top + 8;
+      const maxTop = Math.max(minTop, containerRect.height - insets.bottom - panelHeight - 8);
       const clampedLeft = Math.max(8, Math.min(maxLeft, rawLeft));
-      const clampedTop = Math.max(8, Math.min(maxTop, rawTop));
+      const clampedTop = Math.max(minTop, Math.min(maxTop, rawTop));
+      this.#hasCustomPos = true;
       this.#panel.style.left = `${Math.round(clampedLeft)}px`;
       this.#panel.style.top = `${Math.round(clampedTop)}px`;
       this.#panel.style.right = "auto";
@@ -3768,6 +3813,7 @@ var RadioChatPanel = class {
   #opts;
   #store = new RadioChatStore();
   #open;
+  #hasCustomPos = false;
   #unreadCount = 0;
   #dragging = false;
   #pointerId = null;
@@ -3798,9 +3844,29 @@ var RadioChatPanel = class {
     }
     this.#syncOpenUi();
     if (open) {
+      this.clampIntoBounds();
       this.#scrollToBottom();
     }
     this.#opts.onOpenChange?.(open);
+  }
+  /** Re-clamp a dragged panel inside the safe area between floating bars. */
+  clampIntoBounds() {
+    if (!this.#open || !this.#hasCustomPos) return;
+    const containerRect = this.#opts.container.getBoundingClientRect();
+    const panelRect = this.#opts.panel.getBoundingClientRect();
+    const insets = this.#opts.getInsets?.() ?? {
+      top: 0,
+      bottom: 0
+    };
+    const minLeft = 8;
+    const maxLeft = Math.max(minLeft, containerRect.width - panelRect.width - 8);
+    const minTop = insets.top + 8;
+    const maxTop = Math.max(minTop, containerRect.height - insets.bottom - panelRect.height - 8);
+    const curLeft = panelRect.left - containerRect.left;
+    const curTop = panelRect.top - containerRect.top;
+    this.#opts.panel.style.left = `${Math.round(Math.max(minLeft, Math.min(maxLeft, curLeft)))}px`;
+    this.#opts.panel.style.top = `${Math.round(Math.max(minTop, Math.min(maxTop, curTop)))}px`;
+    this.#opts.panel.style.right = "auto";
   }
   addControllerMessage(text, simTimeSec, callsign = null) {
     this.#store.addControllerMessage(text, simTimeSec, callsign);
@@ -4009,12 +4075,18 @@ var RadioChatPanel = class {
       const containerRect = this.#opts.container.getBoundingClientRect();
       const panelWidth = this.#opts.panel.offsetWidth;
       const panelHeight = this.#opts.panel.offsetHeight;
+      const insets = this.#opts.getInsets?.() ?? {
+        top: 0,
+        bottom: 0
+      };
       const rawLeft = ev.clientX - containerRect.left - this.#dragOffsetX;
       const rawTop = ev.clientY - containerRect.top - this.#dragOffsetY;
       const maxLeft = Math.max(8, containerRect.width - panelWidth - 8);
-      const maxTop = Math.max(8, containerRect.height - panelHeight - 8);
+      const minTop = insets.top + 8;
+      const maxTop = Math.max(minTop, containerRect.height - insets.bottom - panelHeight - 8);
       const clampedLeft = Math.max(8, Math.min(maxLeft, rawLeft));
-      const clampedTop = Math.max(8, Math.min(maxTop, rawTop));
+      const clampedTop = Math.max(minTop, Math.min(maxTop, rawTop));
+      this.#hasCustomPos = true;
       this.#opts.panel.style.left = `${Math.round(clampedLeft)}px`;
       this.#opts.panel.style.top = `${Math.round(clampedTop)}px`;
       this.#opts.panel.style.right = "auto";
@@ -4075,6 +4147,8 @@ async function fetchMapXml(mapId) {
 }
 async function bootstrap() {
   const appShell = requireElement("app-shell");
+  const topChrome = requireElement("top-chrome");
+  const bottomChrome = requireElement("bottom-chrome");
   const radarContainer = requireElement("radar-container");
   const mapCanvas = requireElement("map-canvas");
   const radarCanvas = requireElement("radar-canvas");
@@ -4104,6 +4178,8 @@ async function bootstrap() {
   let pttActive = false;
   let ttsActive = false;
   let hasStoredRecording = false;
+  let hudTopInset = 0;
+  let hudBottomInset = 0;
   let dpr = globalThis.devicePixelRatio || 1;
   let saveViewportTimer;
   const initialRect = radarContainer.getBoundingClientRect();
@@ -4118,15 +4194,56 @@ async function bootstrap() {
     getStaticRenderCount: () => staticRenderer.renderCount,
     getDynamicRenderCount: () => dynamicRenderer.renderCount
   };
-  function applyTheme(mode) {
-    document.documentElement.dataset.theme = mode;
+  const themeBtn = requireElement("btn-theme");
+  const darkMediaQuery = typeof globalThis.matchMedia === "function" ? globalThis.matchMedia("(prefers-color-scheme: dark)") : null;
+  let systemPrefersDark = darkMediaQuery ? darkMediaQuery.matches : true;
+  function getEffectiveTheme() {
+    return resolveThemeMode(configStore.get().theme, systemPrefersDark);
   }
+  function syncThemeUi() {
+    const pref = configStore.get().theme;
+    const effective = getEffectiveTheme();
+    document.documentElement.dataset.theme = effective;
+    const isManual = pref !== "system";
+    themeBtn.setAttribute("aria-pressed", String(isManual));
+    themeBtn.classList.toggle("is-active", isManual);
+    if (pref === "system") {
+      const sysLabel = effective === "daylight" ? "Light" : "Dark";
+      themeBtn.textContent = "\u25D0 Auto";
+      themeBtn.title = `Theme: Auto (following system ${sysLabel} mode) \u2014 Click to override manually (I)`;
+    } else if (pref === "daylight") {
+      themeBtn.textContent = "\u2600 Light";
+      themeBtn.title = "Theme: Light (manual override) \u2014 Click to switch or return to Auto (I)";
+    } else {
+      themeBtn.textContent = "\u263E Dark";
+      themeBtn.title = "Theme: Dark (manual override) \u2014 Click to switch or return to Auto (I)";
+    }
+  }
+  themeBtn.addEventListener("click", () => {
+    const nextPref = nextThemePreference(configStore.get().theme, systemPrefersDark);
+    configStore.update({
+      theme: nextPref
+    });
+    syncThemeUi();
+    redrawAll();
+    themeBtn.blur();
+    const effective = getEffectiveTheme();
+    const label = nextPref === "system" ? `Auto (${effective === "daylight" ? "Light" : "Dark"})` : effective === "daylight" ? "Light (manual override)" : "Dark (manual override)";
+    messageLine.show(`Display theme: ${label}`, "info");
+  });
+  darkMediaQuery?.addEventListener("change", (ev) => {
+    systemPrefersDark = ev.matches;
+    syncThemeUi();
+    if (configStore.get().theme === "system") {
+      redrawAll();
+    }
+  });
   function redrawStatic() {
     const cfg = configStore.get();
     staticRenderer.render(viewport, {
       map: currentMap,
       visibleLayers,
-      theme: getRadarTheme(cfg.theme),
+      theme: getRadarTheme(getEffectiveTheme()),
       showDescriptions: cfg.showDescriptions,
       dpr
     });
@@ -4142,15 +4259,29 @@ async function bootstrap() {
       draggedCallsign,
       showSpeedVector: cfg.showSpeedVector,
       levelBand: cfg.levelBand,
-      theme: getRadarTheme(cfg.theme),
+      theme: getRadarTheme(getEffectiveTheme()),
       dpr,
       showClock,
       simTimeSec,
       speed: simSpeed,
       pttActive,
       ttsActive,
-      bannerText
+      bannerText,
+      hudTopInset,
+      hudBottomInset
     });
+  }
+  function syncChromeInsets(redraw = true) {
+    const isMax = appShell.classList.contains("is-maximized");
+    hudTopInset = isMax ? 0 : Math.ceil(topChrome.getBoundingClientRect().height);
+    hudBottomInset = isMax ? 0 : Math.ceil(bottomChrome.getBoundingClientRect().height);
+    document.documentElement.style.setProperty("--chrome-top-inset", `${hudTopInset}px`);
+    document.documentElement.style.setProperty("--chrome-bottom-inset", `${hudBottomInset}px`);
+    cheatSheet?.clampIntoBounds();
+    radioChat?.clampIntoBounds();
+    if (redraw) {
+      redrawDynamic();
+    }
   }
   function redrawAll() {
     redrawStatic();
@@ -4343,7 +4474,11 @@ async function bootstrap() {
     });
     redrawDynamic();
   });
-  const cheatSheet = new CheatSheetPanel(requireElement("cheatsheet-panel"), radarContainer, requireElement("btn-cheatsheet"), requireElement("cheatsheet-close"), requireElement("cheatsheet-header"));
+  const getSafeInsets = () => ({
+    top: hudTopInset,
+    bottom: hudBottomInset
+  });
+  const cheatSheet = new CheatSheetPanel(requireElement("cheatsheet-panel"), radarContainer, requireElement("btn-cheatsheet"), requireElement("cheatsheet-close"), requireElement("cheatsheet-header"), getSafeInsets);
   const radioChat = new RadioChatPanel({
     panel: requireElement("radio-chat-panel"),
     container: radarContainer,
@@ -4359,7 +4494,8 @@ async function bootstrap() {
       configStore.update({
         radioChatOpen: open
       });
-    }
+    },
+    getInsets: getSafeInsets
   });
   const layerBar = new LayerBar(layerBarEl, (layerId, visible) => {
     if (visible) {
@@ -4704,7 +4840,7 @@ async function bootstrap() {
       }
       if (appShell.classList.contains("is-maximized")) {
         appShell.classList.remove("is-maximized");
-        syncCanvasSize();
+        syncChromeInsets();
       }
       return;
     }
@@ -4726,13 +4862,13 @@ async function bootstrap() {
     } else if (key === "c") {
       radioChat.toggle();
     } else if (key === "i") {
-      const nextTheme = configStore.get().theme === "dark" ? "daylight" : "dark";
+      const nextTheme = getEffectiveTheme() === "dark" ? "daylight" : "dark";
       configStore.update({
         theme: nextTheme
       });
-      applyTheme(nextTheme);
+      syncThemeUi();
       redrawAll();
-      messageLine.show(`Display mode: ${nextTheme === "daylight" ? "Daylight (Positive)" : "Dark (Negative)"}`, "info");
+      messageLine.show(`Display theme: ${nextTheme === "daylight" ? "Light (manual override)" : "Dark (manual override)"}`, "info");
     } else if (key === "d") {
       const nextDesc = !configStore.get().showDescriptions;
       configStore.update({
@@ -4749,7 +4885,7 @@ async function bootstrap() {
       messageLine.show(`Speed vectors: ${nextVec ? "ON" : "OFF"}`, "info");
     } else if (key === "m") {
       appShell.classList.toggle("is-maximized");
-      syncCanvasSize();
+      syncChromeInsets();
     }
   });
   globalThis.addEventListener("keyup", (ev) => {
@@ -4767,16 +4903,20 @@ async function bootstrap() {
     conversationTracker.dispose();
     simAudio.dispose();
   });
-  applyTheme(configStore.get().theme);
+  syncThemeUi();
   supervisorUi.clearExercises();
   supervisorUi.setVoiceModel(configStore.get().voiceModel);
   syncAiAndSttUi();
   syncSupervisorUi();
+  syncChromeInsets(false);
   syncCanvasSize();
   const resizeObserver = new ResizeObserver(() => {
+    syncChromeInsets(false);
     syncCanvasSize();
   });
   resizeObserver.observe(radarContainer);
+  resizeObserver.observe(topChrome);
+  resizeObserver.observe(bottomChrome);
   messageLine.show("Click Connect to establish connection with the ATC Simulation Server", "info", true);
   const requestMicPermission = () => {
     void simAudio.requestMicrophonePermission();

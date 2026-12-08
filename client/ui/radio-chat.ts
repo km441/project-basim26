@@ -248,6 +248,7 @@ export interface RadioChatPanelOptions {
   readonly messageList: HTMLElement;
   readonly initialOpen?: boolean;
   readonly onOpenChange?: (open: boolean) => void;
+  readonly getInsets?: () => { readonly top: number; readonly bottom: number };
 }
 
 /**
@@ -259,6 +260,7 @@ export class RadioChatPanel {
   readonly #store = new RadioChatStore();
 
   #open: boolean;
+  #hasCustomPos = false;
   #unreadCount = 0;
   #dragging = false;
   #pointerId: number | null = null;
@@ -295,9 +297,37 @@ export class RadioChatPanel {
     }
     this.#syncOpenUi();
     if (open) {
+      this.clampIntoBounds();
       this.#scrollToBottom();
     }
     this.#opts.onOpenChange?.(open);
+  }
+
+  /** Re-clamp a dragged panel inside the safe area between floating bars. */
+  clampIntoBounds(): void {
+    if (!this.#open || !this.#hasCustomPos) return;
+    const containerRect = this.#opts.container.getBoundingClientRect();
+    const panelRect = this.#opts.panel.getBoundingClientRect();
+    const insets = this.#opts.getInsets?.() ?? { top: 0, bottom: 0 };
+    const minLeft = 8;
+    const maxLeft = Math.max(
+      minLeft,
+      containerRect.width - panelRect.width - 8,
+    );
+    const minTop = insets.top + 8;
+    const maxTop = Math.max(
+      minTop,
+      containerRect.height - insets.bottom - panelRect.height - 8,
+    );
+    const curLeft = panelRect.left - containerRect.left;
+    const curTop = panelRect.top - containerRect.top;
+    this.#opts.panel.style.left = `${
+      Math.round(Math.max(minLeft, Math.min(maxLeft, curLeft)))
+    }px`;
+    this.#opts.panel.style.top = `${
+      Math.round(Math.max(minTop, Math.min(maxTop, curTop)))
+    }px`;
+    this.#opts.panel.style.right = "auto";
   }
 
   addControllerMessage(
@@ -578,15 +608,21 @@ export class RadioChatPanel {
         const containerRect = this.#opts.container.getBoundingClientRect();
         const panelWidth = this.#opts.panel.offsetWidth;
         const panelHeight = this.#opts.panel.offsetHeight;
+        const insets = this.#opts.getInsets?.() ?? { top: 0, bottom: 0 };
 
         const rawLeft = ev.clientX - containerRect.left - this.#dragOffsetX;
         const rawTop = ev.clientY - containerRect.top - this.#dragOffsetY;
         const maxLeft = Math.max(8, containerRect.width - panelWidth - 8);
-        const maxTop = Math.max(8, containerRect.height - panelHeight - 8);
+        const minTop = insets.top + 8;
+        const maxTop = Math.max(
+          minTop,
+          containerRect.height - insets.bottom - panelHeight - 8,
+        );
 
         const clampedLeft = Math.max(8, Math.min(maxLeft, rawLeft));
-        const clampedTop = Math.max(8, Math.min(maxTop, rawTop));
+        const clampedTop = Math.max(minTop, Math.min(maxTop, rawTop));
 
+        this.#hasCustomPos = true;
         this.#opts.panel.style.left = `${Math.round(clampedLeft)}px`;
         this.#opts.panel.style.top = `${Math.round(clampedTop)}px`;
         this.#opts.panel.style.right = "auto";

@@ -20,6 +20,7 @@ import {
   parseServerConfigJson,
 } from "../server/config.ts";
 import { NAUTICAL_MILE_METERS } from "../shared/projection/stereographic.ts";
+import { nextThemePreference, resolveThemeMode } from "../shared/types.ts";
 
 Deno.test("XML map parser: parses maps/langen-training.xml with all 8 primitives and 7 layers", async () => {
   const xmlText = await Deno.readTextFile("maps/langen-training.xml");
@@ -195,7 +196,7 @@ Deno.test("ConfigStore: persists theme, layers, and viewport cleanly without clo
   };
 
   const store = new ConfigStore(DEFAULT_SERVER_DEFAULTS, storage);
-  assertEquals(store.get().theme, "dark");
+  assertEquals(store.get().theme, "system");
   assertEquals(store.get().showDescriptions, true);
   assertEquals(store.get().advancedConversationTracking, false);
   assertEquals(store.get().radioChatOpen, false);
@@ -236,9 +237,28 @@ Deno.test("ConfigStore: persists theme, layers, and viewport cleanly without clo
   // Corrupted JSON falls back safely to defaults
   storage.setItem("atc-radar:v1:config", "{corrupt-json");
   const recovered = new ConfigStore(DEFAULT_SERVER_DEFAULTS, storage);
-  assertEquals(recovered.get().theme, "dark");
+  assertEquals(recovered.get().theme, "system");
   assertEquals(recovered.get().advancedConversationTracking, false);
   assertEquals(recovered.get().radioChatOpen, false);
+});
+
+Deno.test("ThemePreference: follows OS system state and cycles manual overrides cleanly", () => {
+  // System mode tracks OS prefers-color-scheme
+  assertEquals(resolveThemeMode("system", true), "dark");
+  assertEquals(resolveThemeMode("system", false), "daylight");
+  // Manual overrides ignore OS state
+  assertEquals(resolveThemeMode("daylight", true), "daylight");
+  assertEquals(resolveThemeMode("dark", false), "dark");
+
+  // Dark OS cycle: system (dark) -> daylight (immediate flip) -> dark -> system
+  assertEquals(nextThemePreference("system", true), "daylight");
+  assertEquals(nextThemePreference("daylight", true), "dark");
+  assertEquals(nextThemePreference("dark", true), "system");
+
+  // Light OS cycle: system (light) -> dark (immediate flip) -> daylight -> system
+  assertEquals(nextThemePreference("system", false), "dark");
+  assertEquals(nextThemePreference("dark", false), "daylight");
+  assertEquals(nextThemePreference("daylight", false), "system");
 });
 
 Deno.test("Server config.json loader: loads config.json, clamps pttReleaseDelayMs, and falls back safely", async () => {

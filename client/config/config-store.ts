@@ -5,7 +5,7 @@ import {
   type MapUserConfig,
   type ServerDefaults,
   type SttEngine,
-  type ThemeMode,
+  type ThemePreference,
   type ViewportSnapshot,
 } from "../../shared/types.ts";
 
@@ -40,8 +40,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function parseTheme(value: unknown, fallback: ThemeMode): ThemeMode {
-  return value === "dark" || value === "daylight" ? value : fallback;
+function parseTheme(
+  value: unknown,
+  fallback: ThemePreference,
+): ThemePreference {
+  return value === "system" || value === "dark" || value === "daylight"
+    ? value
+    : fallback;
 }
 
 function parseSttEngine(value: unknown, fallback: SttEngine): SttEngine {
@@ -187,7 +192,7 @@ export class ConfigStore {
         : "browser",
       advancedConversationTracking: false,
       radioChatOpen: false,
-      theme: "dark",
+      theme: "system",
       showSpeedVector: true,
       showDescriptions: true,
       levelBand: { lowFL: 100, highFL: 350 },

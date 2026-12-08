@@ -1,312 +1,326 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
     <title>ATC Synthetic Radar Display (SDD)</title>
     <link rel="stylesheet" href="/styles/radar.css" />
   </head>
   <body>
     <div id="app-shell" class="app-shell">
-      <!-- Guided Left-to-Right Supervisor Control Bar (Thesis Fig. 38) -->
-      <header id="supervisor-bar" class="supervisor-bar"
-        aria-label="Supervisor controls">
-        <div class="supervisor-group">
-          <label class="ctrl-field" for="exercise-select">
-            <span class="ctrl-label">Exercise</span>
-            <select id="exercise-select" class="ctrl-select" disabled>
-              <option value="">Connecting…</option>
-            </select>
-          </label>
-          <label class="ctrl-field" for="voice-select">
-            <span class="ctrl-label">Voice</span>
-            <select id="voice-select" class="ctrl-select" disabled>
-              <option value="en-US">en-US (ICAO)</option>
-              <option value="en-GB">en-GB (UK)</option>
-              <option value="de-DE">de-DE (DE6-G)</option>
-            </select>
-          </label>
-          <label class="ctrl-field" for="stt-select"
-            title="Choose Push-to-Talk speech-to-text engine">
-            <span class="ctrl-label">STT</span>
-            <select id="stt-select" class="ctrl-select ctrl-select--stt">
-              <option value="ai-audio">AI Audio</option>
-              <option value="browser">Browser STT</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="supervisor-group">
-          <button id="btn-load" type="button" class="ctrl-btn"
-            disabled>Load</button>
-          <button id="btn-run" type="button" class="ctrl-btn ctrl-btn--primary"
-            disabled>Run</button>
-          <label class="ctrl-field ctrl-field--compact" for="speed-select">
-            <span class="ctrl-label">Speed</span>
-            <select id="speed-select" class="ctrl-select ctrl-select--narrow"
-              disabled>
-              <option value="1">1x</option>
-              <option value="2">2x</option>
-              <option value="3">3x</option>
-              <option value="4">4x</option>
-            </select>
-          </label>
-          <button id="btn-pause" type="button" class="ctrl-btn"
-            disabled>Pause</button>
-          <button id="btn-terminate" type="button"
-            class="ctrl-btn ctrl-btn--danger" disabled>Terminate</button>
-        </div>
-
-        <div class="supervisor-group supervisor-group--right">
-          <button id="btn-connect" type="button"
-            class="ctrl-btn ctrl-btn--accent" disabled>Connect</button>
-          <button id="btn-fullscreen" type="button" class="ctrl-btn"
-            disabled>Fullscreen</button>
-          <button id="btn-playback" type="button" class="ctrl-btn" disabled
-            title="Replay last PTT voice recording">Playback</button>
-          <button id="btn-radio-chat" type="button"
-            class="ctrl-btn ctrl-btn--chat" aria-pressed="false"
-            aria-controls="radio-chat-panel"
-            title="Toggle Radio Conversations window (C)">
-            <span>Radio Log</span>
-            <span id="radio-chat-unread" class="ctrl-unread-badge"
-              hidden></span>
-          </button>
-          <button id="btn-cheatsheet" type="button" class="ctrl-btn"
-            aria-pressed="false" aria-controls="cheatsheet-panel"
-            title="Toggle ICAO Doc 4444 Phraseology Cheat Sheet (H)">
-            Phraseology
-          </button>
-        </div>
-      </header>
-
-      <!-- Level Bands Dual-Thumb Altitude Filter (Thesis Fig. 37-38; Req. 28) -->
-      <section id="level-bands-bar" class="level-bands-bar"
-        aria-label="Altitude level bands">
-        <span class="bar-tag">LEVEL BANDS</span>
-        <div id="level-bands-track" class="level-bands-track">
-          <span class="level-bands-placeholder">FL100 — FL350</span>
-        </div>
-        <span id="level-bands-readout"
-          class="level-bands-readout">FL100 – FL350</span>
-        <button
-          id="btn-conv-tracking"
-          type="button"
-          role="switch"
-          aria-checked="false"
-          class="conv-toggle"
-          title="Postpone initial radio contacts while you are already talking or awaiting a pilot readback"
-        >
-          <span class="conv-toggle-track" aria-hidden="true">
-            <span class="conv-toggle-thumb"></span>
-          </span>
-          <span class="conv-toggle-label">Advanced client side conversation
-            tracking</span>
-          <span id="conv-deferred-badge" class="conv-deferred-badge"
-            hidden></span>
-        </button>
-        <span
-          id="ai-status-badge"
-          class="ai-status-badge"
-          title="Active ATC speech & NLU backend status"
-        >
-          <span class="ai-status-dot" aria-hidden="true"></span>
-          <span id="ai-status-text">NLU: checking…</span>
-        </span>
-      </section>
-
-      <!-- Stacked Dual-Canvas Radar Viewport (Ch. 10.5) -->
+      <!-- Full-Viewport Dual-Canvas Radar Scope (z-index: 0) -->
       <main id="radar-container" class="radar-container"
         aria-label="Synthetic radar display">
         <canvas id="map-canvas" class="radar-canvas"></canvas>
         <canvas id="radar-canvas"
           class="radar-canvas radar-canvas--dynamic"></canvas>
+      </main>
 
-        <!-- Floating Radio Conversations Chat Window (Hotkey: C) -->
-        <aside
-          id="radio-chat-panel"
-          class="rchat-panel"
-          role="dialog"
-          aria-label="Radio Conversations"
-          hidden
-        >
-          <div id="radio-chat-header" class="rchat-header"
-            title="Drag to move">
-            <span class="rchat-title">Radio Conversations</span>
-            <div class="rchat-header-actions">
-              <kbd class="cheatsheet-kbd">C</kbd>
-              <button
-                id="radio-chat-clear"
-                type="button"
-                class="rchat-header-btn"
-                title="Clear conversation history"
-              >
+      <!-- Floating Top Frosted-Glass Toolbar Stack (Supervisor + Level Bands) -->
+      <div id="top-chrome" class="floating-chrome floating-chrome--top">
+        <!-- Guided Left-to-Right Supervisor Control Bar (Thesis Fig. 38) -->
+        <header id="supervisor-bar" class="supervisor-bar"
+          aria-label="Supervisor controls">
+          <div class="supervisor-group">
+            <label class="ctrl-field" for="exercise-select">
+              <span class="ctrl-label">Exercise</span>
+              <select id="exercise-select" class="ctrl-select" disabled>
+                <option value="">Connecting…</option>
+              </select>
+            </label>
+            <label class="ctrl-field" for="voice-select">
+              <span class="ctrl-label">Voice</span>
+              <select id="voice-select" class="ctrl-select" disabled>
+                <option value="en-US">en-US (ICAO)</option>
+                <option value="en-GB">en-GB (UK)</option>
+                <option value="de-DE">de-DE (DE6-G)</option>
+              </select>
+            </label>
+            <label class="ctrl-field" for="stt-select"
+              title="Choose Push-to-Talk speech-to-text engine">
+              <span class="ctrl-label">STT</span>
+              <select id="stt-select" class="ctrl-select ctrl-select--stt">
+                <option value="ai-audio">AI Audio</option>
+                <option value="browser">Browser STT</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="supervisor-group">
+            <button id="btn-load" type="button" class="ctrl-btn"
+              disabled>Load</button>
+            <button id="btn-run" type="button"
+              class="ctrl-btn ctrl-btn--primary"
+              disabled>Run</button>
+            <label class="ctrl-field ctrl-field--compact" for="speed-select">
+              <span class="ctrl-label">Speed</span>
+              <select id="speed-select" class="ctrl-select ctrl-select--narrow"
+                disabled>
+                <option value="1">1x</option>
+                <option value="2">2x</option>
+                <option value="3">3x</option>
+                <option value="4">4x</option>
+              </select>
+            </label>
+            <button id="btn-pause" type="button" class="ctrl-btn"
+              disabled>Pause</button>
+            <button id="btn-terminate" type="button"
+              class="ctrl-btn ctrl-btn--danger" disabled>Terminate</button>
+          </div>
+
+          <div class="supervisor-group supervisor-group--right">
+            <button id="btn-connect" type="button"
+              class="ctrl-btn ctrl-btn--accent" disabled>Connect</button>
+            <button id="btn-fullscreen" type="button" class="ctrl-btn"
+              disabled>Fullscreen</button>
+            <button id="btn-playback" type="button" class="ctrl-btn" disabled
+              title="Replay last PTT voice recording">Playback</button>
+            <button id="btn-radio-chat" type="button"
+              class="ctrl-btn ctrl-btn--chat" aria-pressed="false"
+              aria-controls="radio-chat-panel"
+              title="Toggle Radio Conversations window (C)">
+              <span>Radio Log</span>
+              <span id="radio-chat-unread" class="ctrl-unread-badge"
+                hidden></span>
+            </button>
+            <button id="btn-cheatsheet" type="button" class="ctrl-btn"
+              aria-pressed="false" aria-controls="cheatsheet-panel"
+              title="Toggle ICAO Doc 4444 Phraseology Cheat Sheet (H)">
+            Phraseology
+          </button>
+            <button id="btn-theme" type="button" class="ctrl-btn"
+              aria-pressed="false"
+              title="Theme: Auto (following system preference) — Click to override manually (I)">
+            ◐ Auto
+          </button>
+          </div>
+        </header>
+
+        <!-- Level Bands Dual-Thumb Altitude Filter (Thesis Fig. 37-38; Req. 28) -->
+        <section id="level-bands-bar" class="level-bands-bar"
+          aria-label="Altitude level bands">
+          <span class="bar-tag">LEVEL BANDS</span>
+          <div id="level-bands-track" class="level-bands-track">
+            <span class="level-bands-placeholder">FL100 — FL350</span>
+          </div>
+          <span id="level-bands-readout"
+            class="level-bands-readout">FL100 – FL350</span>
+          <button
+            id="btn-conv-tracking"
+            type="button"
+            role="switch"
+            aria-checked="false"
+            class="conv-toggle"
+            title="Postpone initial radio contacts while you are already talking or awaiting a pilot readback"
+          >
+            <span class="conv-toggle-track" aria-hidden="true">
+              <span class="conv-toggle-thumb"></span>
+            </span>
+            <span class="conv-toggle-label">Advanced client side conversation
+            tracking</span>
+            <span id="conv-deferred-badge" class="conv-deferred-badge"
+              hidden></span>
+          </button>
+          <span
+            id="ai-status-badge"
+            class="ai-status-badge"
+            title="Active ATC speech & NLU backend status"
+          >
+            <span class="ai-status-dot" aria-hidden="true"></span>
+            <span id="ai-status-text">NLU: checking…</span>
+          </span>
+        </section>
+      </div>
+
+      <!-- Floating Radio Conversations Chat Window (Hotkey: C) -->
+      <aside
+        id="radio-chat-panel"
+        class="rchat-panel"
+        role="dialog"
+        aria-label="Radio Conversations"
+        hidden
+      >
+        <div id="radio-chat-header" class="rchat-header"
+          title="Drag to move">
+          <span class="rchat-title">Radio Conversations</span>
+          <div class="rchat-header-actions">
+            <kbd class="cheatsheet-kbd">C</kbd>
+            <button
+              id="radio-chat-clear"
+              type="button"
+              class="rchat-header-btn"
+              title="Clear conversation history"
+            >
                 Clear
               </button>
-              <button
-                id="radio-chat-close"
-                type="button"
-                class="cheatsheet-close"
-                aria-label="Close radio conversations window"
-                title="Close (C or Esc)"
-              >
+            <button
+              id="radio-chat-close"
+              type="button"
+              class="cheatsheet-close"
+              aria-label="Close radio conversations window"
+              title="Close (C or Esc)"
+            >
                 ×
               </button>
-            </div>
           </div>
+        </div>
 
-          <div
-            id="radio-chat-filters"
-            class="rchat-filters"
-            role="toolbar"
-            aria-label="Filter conversations by callsign"
-          ></div>
+        <div
+          id="radio-chat-filters"
+          class="rchat-filters"
+          role="toolbar"
+          aria-label="Filter conversations by callsign"
+        ></div>
 
-          <div
-            id="radio-chat-messages"
-            class="rchat-messages"
-            role="log"
-            aria-live="polite"
-            aria-relevant="additions text"
-          ></div>
-        </aside>
+        <div
+          id="radio-chat-messages"
+          class="rchat-messages"
+          role="log"
+          aria-live="polite"
+          aria-relevant="additions text"
+        ></div>
+      </aside>
 
-        <!-- Floating ICAO Doc 4444 Phraseology Cheat Sheet (Hotkey: H) -->
-        <aside
-          id="cheatsheet-panel"
-          class="cheatsheet-panel"
-          role="dialog"
-          aria-label="ICAO Doc 4444 Phraseology Cheat Sheet"
-          hidden
-        >
-          <div id="cheatsheet-header" class="cheatsheet-header"
-            title="Drag to move">
-            <span class="cheatsheet-title">ICAO Doc 4444 Phraseology</span>
-            <div class="cheatsheet-header-actions">
-              <kbd class="cheatsheet-kbd">H</kbd>
-              <button
-                id="cheatsheet-close"
-                type="button"
-                class="cheatsheet-close"
-                aria-label="Close phraseology cheat sheet"
-                title="Close (H or Esc)"
-              >
+      <!-- Floating ICAO Doc 4444 Phraseology Cheat Sheet (Hotkey: H) -->
+      <aside
+        id="cheatsheet-panel"
+        class="cheatsheet-panel"
+        role="dialog"
+        aria-label="ICAO Doc 4444 Phraseology Cheat Sheet"
+        hidden
+      >
+        <div id="cheatsheet-header" class="cheatsheet-header"
+          title="Drag to move">
+          <span class="cheatsheet-title">ICAO Doc 4444 Phraseology</span>
+          <div class="cheatsheet-header-actions">
+            <kbd class="cheatsheet-kbd">H</kbd>
+            <button
+              id="cheatsheet-close"
+              type="button"
+              class="cheatsheet-close"
+              aria-label="Close phraseology cheat sheet"
+              title="Close (H or Esc)"
+            >
                 ×
               </button>
-            </div>
           </div>
+        </div>
 
-          <div class="cheatsheet-body">
-            <p class="cheatsheet-syntax">
+        <div class="cheatsheet-body">
+          <p class="cheatsheet-syntax">
               Format: <strong>[Callsign]</strong>, <strong>[Clearance]</strong>
               · Hold <kbd class="cheatsheet-kbd">Space</kbd> to transmit
             </p>
 
-            <section class="cheatsheet-section">
-              <h3
-                class="cheatsheet-heading">Identification &amp; Radio Check</h3>
-              <dl class="cheatsheet-list">
-                <dt>Initial</dt>
-                <dd>"Air France three two four, identified" (required first)</dd>
-                <dt>Com Check</dt>
-                <dd>"Air France three two four, radio check" / "How do you read?"</dd>
-              </dl>
-            </section>
+          <section class="cheatsheet-section">
+            <h3
+              class="cheatsheet-heading">Identification &amp; Radio Check</h3>
+            <dl class="cheatsheet-list">
+              <dt>Initial</dt>
+              <dd>"Air France three two four, identified" (required first)</dd>
+              <dt>Com Check</dt>
+              <dd>"Air France three two four, radio check" / "How do you read?"</dd>
+            </dl>
+          </section>
 
-            <section class="cheatsheet-section">
-              <h3 class="cheatsheet-heading">Heading</h3>
-              <dl class="cheatsheet-list">
-                <dt>Left turn</dt>
-                <dd>"Turn left heading two one zero"</dd>
-                <dt>Right turn</dt>
-                <dd>"Turn right heading zero niner zero"</dd>
-                <dt>Shortest</dt>
-                <dd>"Fly heading one eight zero"</dd>
-              </dl>
-            </section>
+          <section class="cheatsheet-section">
+            <h3 class="cheatsheet-heading">Heading</h3>
+            <dl class="cheatsheet-list">
+              <dt>Left turn</dt>
+              <dd>"Turn left heading two one zero"</dd>
+              <dt>Right turn</dt>
+              <dd>"Turn right heading zero niner zero"</dd>
+              <dt>Shortest</dt>
+              <dd>"Fly heading one eight zero"</dd>
+            </dl>
+          </section>
 
-            <section class="cheatsheet-section">
-              <h3 class="cheatsheet-heading">Flight Level</h3>
-              <dl class="cheatsheet-list">
-                <dt>Climb</dt>
-                <dd>"Climb flight level two eight zero"</dd>
-                <dt>Descend</dt>
-                <dd>"Descend flight level one eight zero"</dd>
-                <dt>Maintain</dt>
-                <dd>"Maintain flight level two four zero"</dd>
-              </dl>
-            </section>
+          <section class="cheatsheet-section">
+            <h3 class="cheatsheet-heading">Flight Level</h3>
+            <dl class="cheatsheet-list">
+              <dt>Climb</dt>
+              <dd>"Climb flight level two eight zero"</dd>
+              <dt>Descend</dt>
+              <dd>"Descend flight level one eight zero"</dd>
+              <dt>Maintain</dt>
+              <dd>"Maintain flight level two four zero"</dd>
+            </dl>
+          </section>
 
-            <section class="cheatsheet-section">
-              <h3 class="cheatsheet-heading">Altitude</h3>
-              <dl class="cheatsheet-list">
-                <dt>Climb</dt>
-                <dd>"Climb altitude five thousand feet"</dd>
-                <dt>Descend</dt>
-                <dd>"Descend altitude four thousand feet"</dd>
-                <dt>Maintain</dt>
-                <dd>"Maintain altitude six thousand feet"</dd>
-              </dl>
-            </section>
+          <section class="cheatsheet-section">
+            <h3 class="cheatsheet-heading">Altitude</h3>
+            <dl class="cheatsheet-list">
+              <dt>Climb</dt>
+              <dd>"Climb altitude five thousand feet"</dd>
+              <dt>Descend</dt>
+              <dd>"Descend altitude four thousand feet"</dd>
+              <dt>Maintain</dt>
+              <dd>"Maintain altitude six thousand feet"</dd>
+            </dl>
+          </section>
 
-            <section class="cheatsheet-section">
-              <h3 class="cheatsheet-heading">Direct to Fix</h3>
-              <dl class="cheatsheet-list">
-                <dt>Direct</dt>
-                <dd>"Proceed direct Spessart" / "Direct Koenig"</dd>
-                <dt>Fixes</dt>
-                <dd class="cheatsheet-fixes">
+          <section class="cheatsheet-section">
+            <h3 class="cheatsheet-heading">Direct to Fix</h3>
+            <dl class="cheatsheet-list">
+              <dt>Direct</dt>
+              <dd>"Proceed direct Spessart" / "Direct Koenig"</dd>
+              <dt>Fixes</dt>
+              <dd class="cheatsheet-fixes">
                   PSA (Spessart) · KNG (Koenig) · GED (Gedern) · TAU (Taunus) ·
                   RID (Ried) · DKB (Dinkelsbühl) · MTR (Metro) · CHA (Charlie)
                 </dd>
-              </dl>
-            </section>
+            </dl>
+          </section>
 
-            <section class="cheatsheet-section">
-              <h3 class="cheatsheet-heading">Speed &amp; Compound</h3>
-              <dl class="cheatsheet-list">
-                <dt>Speed</dt>
-                <dd>"Reduce speed two five zero knots"</dd>
-                <dt>Compound</dt>
-                <dd>
+          <section class="cheatsheet-section">
+            <h3 class="cheatsheet-heading">Speed &amp; Compound</h3>
+            <dl class="cheatsheet-list">
+              <dt>Speed</dt>
+              <dd>"Reduce speed two five zero knots"</dd>
+              <dt>Compound</dt>
+              <dd>
                   "Air France three two four, climb flight level two eight zero,
                   turn right heading zero niner zero"
                 </dd>
-              </dl>
-            </section>
+            </dl>
+          </section>
 
-            <footer class="cheatsheet-footer">
+          <footer class="cheatsheet-footer">
               Digits: 3 "tree" · 4 "fower" · 5 "fife" · 9 "niner"
             </footer>
-          </div>
-        </aside>
-      </main>
-
-      <!-- Message Line & Always-Visible Inline Command Input (Req. 36) -->
-      <section id="message-bar" class="message-bar"
-        aria-label="Radio log and command input">
-        <div id="message-line" class="message-line" role="status"
-          aria-live="polite">
-          Loading Langen training sector map…
         </div>
-        <form id="command-form" class="command-form" autocomplete="off">
-          <input
-            id="command-input"
-            type="text"
-            class="command-input"
-            placeholder="ATC cmd (e.g. AFR324 FL280)"
-            aria-label="ATC text command input"
-            disabled
-          />
-          <button id="command-send" type="submit"
-            class="ctrl-btn ctrl-btn--compact" disabled>
-            Send
-          </button>
-        </form>
-      </section>
+      </aside>
 
-      <!-- Map-Layer Control Bar (Thesis Fig. 40; Req. 26-27) -->
-      <footer id="layer-bar" class="layer-bar" aria-label="Map layers"></footer>
+      <!-- Floating Bottom Frosted-Glass Footer Stack (Message Line + Map Layers) -->
+      <div id="bottom-chrome" class="floating-chrome floating-chrome--bottom">
+        <!-- Message Line & Always-Visible Inline Command Input (Req. 36) -->
+        <section id="message-bar" class="message-bar"
+          aria-label="Radio log and command input">
+          <div id="message-line" class="message-line" role="status"
+            aria-live="polite">
+            Loading Langen training sector map…
+          </div>
+          <form id="command-form" class="command-form" autocomplete="off">
+            <input
+              id="command-input"
+              type="text"
+              class="command-input"
+              placeholder="ATC cmd (e.g. AFR324 FL280)"
+              aria-label="ATC text command input"
+              disabled
+            />
+            <button id="command-send" type="submit"
+              class="ctrl-btn ctrl-btn--compact" disabled>
+              Send
+            </button>
+          </form>
+        </section>
+
+        <!-- Map-Layer Control Bar (Thesis Fig. 40; Req. 26-27) -->
+        <footer id="layer-bar" class="layer-bar"
+          aria-label="Map layers"></footer>
+      </div>
     </div>
 
     <script type="module" src="/dist/client.js"></script>

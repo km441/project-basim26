@@ -15,7 +15,7 @@ implementation and iterative extensions remain clearly separated.
 | Track                                | Scope                                                                                                                                        | Reference                                                            |
 | :----------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
 | **Initial Implementation (Ph. 1–6)** | DMS & Snyder stereographic projection, XML map parser, dual-canvas SDD, Supervisor FSM, kinematic + offline ADS-B replay, browser STT/TTS/Keep/Play, deterministic ICAO parser, manual label deconflicting, Level Bands, layers, tests & docs. | [`ARCHITECTURE.md`](./ARCHITECTURE.md), [`IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md) |
-| **Vibe-Coded Extensions (`VC-01`–`VC-15`)** | Real-time OpenSky ADS-B feed, local Ollama/Gemma 4 NLU & native audio STT, ICAO pseudo-pilot & strict mode, DFS identification, initial-contact guard & radio-check phraseology, floating cheat sheet, configurable PTT release tail (`config.json`), optional advanced client-side conversation tracking, 3-layer anti-hallucination guardrails, floating chat-style radio conversation log, and UX refinements discovered during live radio/radar testing. | This document |
+| **Vibe-Coded Extensions (`VC-01`–`VC-17`)** | Real-time OpenSky ADS-B feed, local Ollama/Gemma 4 NLU & native audio STT, ICAO pseudo-pilot & strict mode, DFS identification, initial-contact guard & radio-check phraseology, floating cheat sheet, configurable PTT release tail (`config.json`), optional advanced client-side conversation tracking, 3-layer anti-hallucination guardrails, floating chat-style radio conversation log, system-aware aerospace daylight theme with manual override toggle, full-bleed `z-index: 0` radar canvas with frosted-glass floating chrome, and UX refinements discovered during live radio/radar testing. | This document |
 
 > **Design Invariant**: Every extension preserves the baseline's **zero-plugin,
 > zero-external-bundler, offline-capable** architecture. Local AI (Ollama /
@@ -24,7 +24,7 @@ implementation and iterative extensions remain clearly separated.
 
 ---
 
-## 2. At a Glance (`VC-01` – `VC-15`)
+## 2. At a Glance (`VC-01` – `VC-17`)
 
 - **`VC-01`**: Keep VRR speech transcripts out of the manual fallback text input
 - **`VC-02`**: Realistic staggered pilot check-ins (entering flights only)
@@ -41,10 +41,12 @@ implementation and iterative extensions remain clearly separated.
 - **`VC-13`**: Optional **Advanced client side conversation tracking** UI toggle to postpone initial radio contacts while the trainee is talking or mid-exchange
 - **`VC-14`**: 3-layer anti-hallucination pipeline (client silence gate + conservative Gemma prompt + transcript & action-keyword grounding)
 - **`VC-15`**: Floating chat-style **Radio Conversations** window (`c` hotkey / **Radio Log** toolbar button)
+- **`VC-16`**: Cool aerospace daylight theme derived from dark mode, synced to OS `prefers-color-scheme` with manual override toggle
+- **`VC-17`**: Full-viewport `z-index: 0` radar canvas with semi-transparent blurred floating toolbar & footer and dynamic HUD safe insets
 
 ---
 
-## 3. Detailed Requirements Catalog (`VC-01` – `VC-15`)
+## 3. Detailed Requirements Catalog (`VC-01` – `VC-17`)
 
 ### `VC-01` — Keep VRR Speech Transcripts Out of Fallback Text Input
 - **Motivation**: Pre-filling recognized Push-to-Talk transcripts into the manual
@@ -348,6 +350,54 @@ implementation and iterative extensions remain clearly separated.
 - **Files**: `client/ui/radio-chat.ts`, `client/index.html`,
   `client/styles/radar.css`, `client/main.ts`, `client/config/config-store.ts`,
   `shared/types.ts`, `tests/radio_chat_test.ts`, `tests/xml_map_parser_test.ts`.
+
+---
+
+### `VC-16` — System-Aware Aerospace Daylight Theme & Manual Override Toggle
+- **Motivation**: Operating in bright daylight control rooms benefits from a
+  cohesive, glare-reduced light palette derived from the dark mode's cool
+  aerospace slate-blue design that automatically follows the OS appearance
+  while allowing quick manual override.
+- **Behavior**:
+  - Redesigned `[data-theme="daylight"]` and `DAYLIGHT_THEME` canvas palette
+    as a cool slate-blue daylight counterpart to dark mode (`#eaf1f8` anti-glare
+    scope, `#dfe8f2` chrome, `#0369a1` aircraft tracks, `#0284c7` sky-blue
+    accents, soft daylight panel shadows, and native `color-scheme`).
+  - Defaults `ConfigStore.theme` to `"system"`, tracking
+    `prefers-color-scheme: dark` live (including pre-hydration CSS matching to
+    avoid flash on light OS setups).
+  - Adds a **◐ Auto / ☀ Light / ☾ Dark** toolbar toggle button (`#btn-theme`)
+    that cycles cleanly so clicking from `Auto` always flips immediately to the
+    opposite visual mode, locks manual overrides across reloads, and returns to
+    `Auto`; synced with the `i` hotkey.
+- **Files**: `shared/types.ts`, `client/config/config-store.ts`,
+  `client/radar/themes.ts`, `client/styles/radar.css`, `client/index.html`,
+  `client/main.ts`, `tests/xml_map_parser_test.ts`.
+
+---
+
+### `VC-17` — Full-Viewport Radar Canvas (`z-index: 0`) & Frosted-Glass Floating Chrome
+- **Motivation**: Maximize continuous radar scope visibility across the entire
+  viewport while keeping workstation toolbars and layer controls immediately
+  accessible in a modern frosted-glass aesthetic.
+- **Behavior**:
+  - `#radar-container` fills `100vw × 100vh` at `position: fixed; inset: 0;
+    z-index: 0`, so aircraft tracks and airways flow uninterrupted across the
+    full viewport.
+  - `#top-chrome` (`#supervisor-bar` + `#level-bands-bar`) and `#bottom-chrome`
+    (`#message-bar` + `#layer-bar`) float edge-to-edge at `z-index: 15` with
+    semi-transparent frosted glass (`~74%` opacity, `backdrop-filter:
+    blur(12px) saturate(1.15)`) adapted for both Dark and Daylight themes.
+  - `ResizeObserver` measures floating bar heights into `--chrome-top-inset` /
+    `--chrome-bottom-inset` and `DynamicRadarRenderer` HUD insets, keeping the
+    simulation clock, PTT/TTS squares, banners, and draggable overlays
+    (`Radio Conversations`, `Phraseology`, `z-index: 25`) clear of the bars.
+  - Maximize mode (`m`) smoothly slides and fades the floating bars off-screen
+    with zero canvas resize or radar jump, returning HUD indicators to the true
+    viewport edges.
+- **Files**: `client/index.html`, `client/styles/radar.css`,
+  `client/radar/dynamic-radar-renderer.ts`, `client/ui/cheat-sheet.ts`,
+  `client/ui/radio-chat.ts`, `client/main.ts`.
 
 ---
 

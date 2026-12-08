@@ -3,14 +3,21 @@
  * Isolates pointer/wheel events so dragging or scrolling the sheet never
  * pans or zooms the underlying radar viewport.
  */
+export interface PanelSafeInsets {
+  readonly top: number;
+  readonly bottom: number;
+}
+
 export class CheatSheetPanel {
   readonly #panel: HTMLElement;
   readonly #container: HTMLElement;
   readonly #toggleBtn: HTMLButtonElement;
   readonly #closeBtn: HTMLButtonElement;
   readonly #dragHandle: HTMLElement;
+  readonly #getInsets: () => PanelSafeInsets;
 
   #open = false;
+  #hasCustomPos = false;
   #dragging = false;
   #pointerId: number | null = null;
   #dragOffsetX = 0;
@@ -22,12 +29,14 @@ export class CheatSheetPanel {
     toggleBtn: HTMLButtonElement,
     closeBtn: HTMLButtonElement,
     dragHandle: HTMLElement,
+    getInsets: () => PanelSafeInsets = () => ({ top: 0, bottom: 0 }),
   ) {
     this.#panel = panel;
     this.#container = container;
     this.#toggleBtn = toggleBtn;
     this.#closeBtn = closeBtn;
     this.#dragHandle = dragHandle;
+    this.#getInsets = getInsets;
 
     this.#bindEvents();
     this.#syncUi();
@@ -46,6 +55,36 @@ export class CheatSheetPanel {
     if (this.#open === open) return;
     this.#open = open;
     this.#syncUi();
+    if (open) {
+      this.clampIntoBounds();
+    }
+  }
+
+  /** Re-clamp a dragged panel inside the safe area between floating bars. */
+  clampIntoBounds(): void {
+    if (!this.#open || !this.#hasCustomPos) return;
+    const containerRect = this.#container.getBoundingClientRect();
+    const panelRect = this.#panel.getBoundingClientRect();
+    const insets = this.#getInsets();
+    const minLeft = 8;
+    const maxLeft = Math.max(
+      minLeft,
+      containerRect.width - panelRect.width - 8,
+    );
+    const minTop = insets.top + 8;
+    const maxTop = Math.max(
+      minTop,
+      containerRect.height - insets.bottom - panelRect.height - 8,
+    );
+    const curLeft = panelRect.left - containerRect.left;
+    const curTop = panelRect.top - containerRect.top;
+    this.#panel.style.left = `${
+      Math.round(Math.max(minLeft, Math.min(maxLeft, curLeft)))
+    }px`;
+    this.#panel.style.top = `${
+      Math.round(Math.max(minTop, Math.min(maxTop, curTop)))
+    }px`;
+    this.#panel.style.right = "auto";
   }
 
   #syncUi(): void {
@@ -97,15 +136,21 @@ export class CheatSheetPanel {
       const containerRect = this.#container.getBoundingClientRect();
       const panelWidth = this.#panel.offsetWidth;
       const panelHeight = this.#panel.offsetHeight;
+      const insets = this.#getInsets();
 
       const rawLeft = ev.clientX - containerRect.left - this.#dragOffsetX;
       const rawTop = ev.clientY - containerRect.top - this.#dragOffsetY;
       const maxLeft = Math.max(8, containerRect.width - panelWidth - 8);
-      const maxTop = Math.max(8, containerRect.height - panelHeight - 8);
+      const minTop = insets.top + 8;
+      const maxTop = Math.max(
+        minTop,
+        containerRect.height - insets.bottom - panelHeight - 8,
+      );
 
       const clampedLeft = Math.max(8, Math.min(maxLeft, rawLeft));
-      const clampedTop = Math.max(8, Math.min(maxTop, rawTop));
+      const clampedTop = Math.max(minTop, Math.min(maxTop, rawTop));
 
+      this.#hasCustomPos = true;
       this.#panel.style.left = `${Math.round(clampedLeft)}px`;
       this.#panel.style.top = `${Math.round(clampedTop)}px`;
       this.#panel.style.right = "auto";

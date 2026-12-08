@@ -29,6 +29,10 @@ export interface DynamicRadarRenderState {
   readonly pttActive: boolean;
   readonly ttsActive: boolean;
   readonly bannerText: string | null;
+  /** Safe vertical inset (CSS px) below floating top chrome (0 in Maximize mode). */
+  readonly hudTopInset?: number;
+  /** Safe vertical inset (CSS px) above floating bottom chrome (0 in Maximize mode). */
+  readonly hudBottomInset?: number;
 }
 
 export const DEFAULT_LABEL_OFFSET: LabelOffset = { dx: 28, dy: -46 };
@@ -117,9 +121,18 @@ export class DynamicRadarRenderer {
       }
     }
 
+    const topInset = Math.max(0, state.hudTopInset ?? 0);
+    const bottomInset = Math.max(0, state.hudBottomInset ?? 0);
+
     // Bottom-left simulation clock (Req. 16)
     if (state.showClock) {
-      this.#drawClock(viewport, state.simTimeSec, state.speed, theme);
+      this.#drawClock(
+        viewport,
+        state.simTimeSec,
+        state.speed,
+        theme,
+        bottomInset,
+      );
     }
 
     // Bottom-right PTT / TTS indicator squares (Req. 14-15)
@@ -129,11 +142,12 @@ export class DynamicRadarRenderer {
       state.ttsActive,
       theme,
       dpr,
+      bottomInset,
     );
 
     // Prominent transient canvas status banner (Req. 5, 13)
     if (state.bannerText) {
-      this.#drawBanner(viewport, state.bannerText, theme);
+      this.#drawBanner(viewport, state.bannerText, theme, topInset);
     }
   }
 
@@ -301,6 +315,7 @@ export class DynamicRadarRenderer {
     simTimeSec: number,
     speed: number,
     theme: RadarTheme,
+    bottomInset: number,
   ): void {
     const ctx = this.#ctx;
     ctx.save();
@@ -312,7 +327,7 @@ export class DynamicRadarRenderer {
     ctx.fillText(
       `${formatSimClock(simTimeSec)}${suffix}`,
       14,
-      viewport.cssHeight - 12,
+      viewport.cssHeight - bottomInset - 12,
     );
     ctx.restore();
   }
@@ -323,10 +338,11 @@ export class DynamicRadarRenderer {
     ttsActive: boolean,
     theme: RadarTheme,
     dpr: number,
+    bottomInset: number,
   ): void {
     const ctx = this.#ctx;
     const size = 14;
-    const y = viewport.cssHeight - size - 12;
+    const y = viewport.cssHeight - bottomInset - size - 12;
     const ttsX = viewport.cssWidth - size - 14;
     const pttX = ttsX - size - 36;
 
@@ -354,6 +370,7 @@ export class DynamicRadarRenderer {
     viewport: RadarViewport,
     text: string,
     theme: RadarTheme,
+    topInset: number,
   ): void {
     const ctx = this.#ctx;
     ctx.save();
@@ -363,7 +380,7 @@ export class DynamicRadarRenderer {
     const boxW = Math.max(200, Math.ceil(metrics.width) + padX * 2);
     const boxH = 44;
     const x = Math.round((viewport.cssWidth - boxW) / 2);
-    const y = Math.round(viewport.cssHeight * 0.14);
+    const y = Math.max(topInset + 18, Math.round(viewport.cssHeight * 0.14));
 
     ctx.fillStyle = theme.bannerBg;
     ctx.strokeStyle = theme.bannerBorder;

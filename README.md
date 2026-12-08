@@ -77,16 +77,16 @@ HOST=0.0.0.0 PORT=3000 deno task start
 
 Active whenever focus is not inside the text command input:
 
-| Key            | Action                                                                                               |
-| :------------- | :--------------------------------------------------------------------------------------------------- |
-| `Space` (hold) | Push-to-Talk (PTT) voice transmission during a running exercise (locked while pilot TTS is speaking) |
-| `s`            | Toggle 1-minute aircraft speed vectors on/off                                                        |
-| `i`            | Toggle Dark (Negative, `#07223d`) / Daylight (Positive, `#f4f1e1`) display mode                      |
-| `d`            | Toggle map element descriptions/labels on/off                                                        |
-| `m`            | Toggle Maximize mode (radar fills 100% of the browser viewport)                                      |
-| `c`            | Toggle floating chat-style Radio Conversations window (also via **Radio Log** toolbar button)        |
-| `h` / `?`      | Toggle floating ICAO Doc 4444 phraseology cheat sheet (also via **Phraseology** toolbar button)      |
-| `Escape`       | Close Radio Conversations / phraseology cheat sheet / exit Maximize mode / blur focused input        |
+| Key            | Action                                                                                                                                                    |
+| :------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Space` (hold) | Push-to-Talk (PTT) voice transmission during a running exercise (locked while pilot TTS is speaking)                                                      |
+| `s`            | Toggle 1-minute aircraft speed vectors on/off                                                                                                             |
+| `i`            | Override Dark (`#07223d`) / Daylight (`#eaf1f8`) display mode (follows OS system theme by default; also via **◐ Auto / ☀ Light / ☾ Dark** toolbar toggle) |
+| `d`            | Toggle map element descriptions/labels on/off                                                                                                             |
+| `m`            | Toggle Maximize mode (radar fills 100% of the browser viewport)                                                                                           |
+| `c`            | Toggle floating chat-style Radio Conversations window (also via **Radio Log** toolbar button)                                                             |
+| `h` / `?`      | Toggle floating ICAO Doc 4444 phraseology cheat sheet (also via **Phraseology** toolbar button)                                                           |
+| `Escape`       | Close Radio Conversations / phraseology cheat sheet / exit Maximize mode / blur focused input                                                             |
 
 ## ATC Voice & Text Clearances
 

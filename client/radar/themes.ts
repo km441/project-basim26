@@ -49,23 +49,23 @@ export const DARK_THEME: RadarTheme = {
 
 export const DAYLIGHT_THEME: RadarTheme = {
   mode: "daylight",
-  canvasBg: "#f4f1e1",
-  mapLine: "#a4a89c",
-  sectorPolygon: "#7c9150",
-  fixSymbol: "#5f6e62",
-  airportSymbol: "#4d6475",
-  runway: "#4b5563",
-  navaidSymbol: "#586d7e",
-  airspaceRing: "#758c64",
-  mapLabel: "#5e675e",
-  aircraftInBand: "#1e6bb8",
-  aircraftDimmed: "rgba(30, 107, 184, 0.32)",
+  canvasBg: "#eaf1f8",
+  mapLine: "#9ab3ca",
+  sectorPolygon: "#548257",
+  fixSymbol: "#446e92",
+  airportSymbol: "#335c81",
+  runway: "#334e68",
+  navaidSymbol: "#496d8d",
+  airspaceRing: "#5a8460",
+  mapLabel: "#4a6580",
+  aircraftInBand: "#0369a1",
+  aircraftDimmed: "rgba(3, 105, 161, 0.32)",
   aircraftHovered: "#d97706",
-  clockText: "#2b3036",
-  bannerBg: "rgba(244, 241, 225, 0.94)",
-  bannerBorder: "#1e6bb8",
-  bannerText: "#1e293b",
-  indicatorIdle: "#a8adb5",
+  clockText: "#0f2942",
+  bannerBg: "rgba(234, 241, 248, 0.94)",
+  bannerBorder: "#0284c7",
+  bannerText: "#0d2238",
+  indicatorIdle: "#9db3c8",
   indicatorPtt: "#dc2626",
   indicatorTts: "#16a34a",
 };
@@ -77,7 +77,7 @@ export function getRadarTheme(mode: ThemeMode): RadarTheme {
 /**
  * Resolve an element's stroke/fill color.
  * In Dark mode, honors explicit XML element colors; in Daylight mode, maps to the
- * high-contrast parchment palette so bright dark-mode colors never wash out.
+ * high-contrast cool daylight palette so bright dark-mode colors never wash out.
  */
 export function resolveMapColor(
   theme: RadarTheme,
