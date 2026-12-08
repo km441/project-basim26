@@ -470,3 +470,24 @@ implementation and iterative extensions remain clearly separated.
 | `OLLAMA_MODE` | `hybrid` | `VC-04` | NLU routing mode: `hybrid` \| `fallback` \| `always` |
 | `OLLAMA_TIMEOUT_MS` | `10000` | `VC-04` | Request timeout before falling back to deterministic parser |
 | `OLLAMA_STRICT_ICAO` | `false` | `VC-06` | Set to `true` to reject casual/non-ICAO phrasing on the radio |
+
+---
+
+## 6. Future Features / Backlog (Under Consideration)
+
+### `TODO-01` — Dedicated Config Files / Lists for Fixes & Airline R/T Telephony Codes
+- **Status**: Planned / Under consideration (needs design review before implementation).
+- **Motivation**: Currently, airline R/T telephony mappings (e.g., `DLH` ↔ `Lufthansa`, `BAW` ↔ `Speedbird`) and spoken fix names / STT homophone aliases (e.g., `PSA` ↔ `Spessart` / `"special"`, `KNG` ↔ `Koenig`) are split across multiple places:
+  - Hardcoded lookup tables in `shared/clearance-parser.ts` (`AIRLINE_TELEPHONY`, `SPOKEN_FIX_NAMES`),
+  - Prompt examples/rules in `server/ai/ollama-nlu.ts`,
+  - Per-aircraft `spokenCallsign` fields in `exercises/*.json` (and raw ICAO callsigns in live/replay ADS-B),
+  - `<fix id="..." name="..."/>` entries in `maps/*.xml`.
+- **Idea**: Introduce dedicated, maintainable data/config files (e.g. `data/airlines-rt.json` and `data/fixes-rt.json`, or per-sector pronunciation/alias overlays) as a single source of truth that feeds:
+  1. Deterministic clearance parsing (`shared/clearance-parser.ts`),
+  2. Dynamic Ollama/Gemma 4 prompt context & validation (`server/ai/ollama-nlu.ts`),
+  3. Automatic `spokenCallsign` derivation (helpful especially for live ADS-B tracks and new exercises),
+  4. Pilot readbacks and the ICAO Phraseology cheat sheet.
+- **Open Questions to Think Through**:
+  - File format & location (JSON vs XML, global vs per-map/sector overrides).
+  - Whether to support multiple STT/pronunciation aliases per airline and per fix (e.g., German/English accent variants).
+  - How per-exercise `spokenCallsign` overrides interact with global airline R/T lookup tables.
