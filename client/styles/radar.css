@@ -124,6 +124,7 @@ body {
 }
 
 .ctrl-select,
+.ctrl-input,
 .ctrl-btn,
 .command-input {
   height: 28px;
@@ -152,6 +153,24 @@ body {
   min-width: 118px;
 }
 
+.ctrl-input-unit {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ctrl-input--delay {
+  width: 62px;
+  padding: 0 6px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ctrl-unit {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
 .ctrl-btn {
   padding: 0 10px;
   font-weight: 600;
@@ -166,6 +185,7 @@ body {
 
 .ctrl-btn:focus-visible,
 .ctrl-select:focus-visible,
+.ctrl-input:focus-visible,
 .command-input:focus-visible,
 .layer-btn:focus-visible {
   outline: 2px solid var(--accent);
@@ -174,6 +194,7 @@ body {
 
 .ctrl-btn:disabled,
 .ctrl-select:disabled,
+.ctrl-input:disabled,
 .command-input:disabled {
   opacity: 0.42;
   cursor: not-allowed;

@@ -192,8 +192,13 @@ Deno.test("ConfigStore: persists theme, layers, and viewport cleanly without clo
   const store = new ConfigStore(DEFAULT_SERVER_DEFAULTS, storage);
   assertEquals(store.get().theme, "dark");
   assertEquals(store.get().showDescriptions, true);
+  assertEquals(store.get().pttReleaseDelayMs, 100);
 
-  store.update({ theme: "daylight", showDescriptions: false });
+  store.update({
+    theme: "daylight",
+    showDescriptions: false,
+    pttReleaseDelayMs: 250,
+  });
   store.setViewport("langen-training", {
     centerX: 1200,
     centerY: -3400,
@@ -209,6 +214,7 @@ Deno.test("ConfigStore: persists theme, layers, and viewport cleanly without clo
   const reloaded = new ConfigStore(DEFAULT_SERVER_DEFAULTS, storage);
   assertEquals(reloaded.get().theme, "daylight");
   assertEquals(reloaded.get().showDescriptions, false);
+  assertEquals(reloaded.get().pttReleaseDelayMs, 250);
   assertEquals(reloaded.getMapConfig("langen-training")?.visibleLayers, [
     "BASIC",
     "CTR",
@@ -219,8 +225,15 @@ Deno.test("ConfigStore: persists theme, layers, and viewport cleanly without clo
     scale: 0.003,
   });
 
+  // Out-of-range PTT release delay is clamped cleanly
+  reloaded.update({ pttReleaseDelayMs: 5000 });
+  assertEquals(reloaded.get().pttReleaseDelayMs, 2000);
+  reloaded.update({ pttReleaseDelayMs: -10 });
+  assertEquals(reloaded.get().pttReleaseDelayMs, 0);
+
   // Corrupted JSON falls back safely to defaults
   storage.setItem("atc-radar:v1:config", "{corrupt-json");
   const recovered = new ConfigStore(DEFAULT_SERVER_DEFAULTS, storage);
   assertEquals(recovered.get().theme, "dark");
+  assertEquals(recovered.get().pttReleaseDelayMs, 100);
 });

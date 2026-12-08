@@ -1,4 +1,8 @@
-import type { SttEngine } from "../../shared/types.ts";
+import {
+  DEFAULT_PTT_RELEASE_DELAY_MS,
+  normalizePttReleaseDelayMs,
+  type SttEngine,
+} from "../../shared/types.ts";
 import { blobToWavBase64 } from "./wav-encoder.ts";
 
 /**
@@ -533,6 +537,8 @@ export class SpeechRecognitionAdapter {
 export interface SimAudioOptions {
   readonly voiceModel: string;
   readonly sttEngine?: SttEngine;
+  /** Delay (ms) after releasing PTT before stopping audio recording & STT. Default: 100 ms. */
+  readonly pttReleaseDelayMs?: number;
   readonly onPttStateChange: (active: boolean) => void;
   readonly onTtsStateChange: (active: boolean) => void;
   readonly onRecordingAvailable: (available: boolean) => void;
@@ -550,14 +556,20 @@ export class SimAudioFacade {
 
   #voiceModel: string;
   #sttEngine: SttEngine;
+  #pttReleaseDelayMs: number;
   #pttActive = false;
   #pttUsedAiAudio = false;
+  #pttStopTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
   #notifiedSttUnsupported = false;
 
   constructor(options: SimAudioOptions) {
     this.#opts = options;
     this.#voiceModel = options.voiceModel;
     this.#sttEngine = options.sttEngine ?? "browser";
+    this.#pttReleaseDelayMs = normalizePttReleaseDelayMs(
+      options.pttReleaseDelayMs,
+      DEFAULT_PTT_RELEASE_DELAY_MS,
+    );
     this.#tts = new SpeechSynthesisAdapter((active) => {
       this.#opts.onTtsStateChange(active);
     });
@@ -582,6 +594,17 @@ export class SimAudioFacade {
 
   setSttEngine(engine: SttEngine): void {
     this.#sttEngine = engine;
+  }
+
+  get pttReleaseDelayMs(): number {
+    return this.#pttReleaseDelayMs;
+  }
+
+  setPttReleaseDelayMs(delayMs: number): void {
+    this.#pttReleaseDelayMs = normalizePttReleaseDelayMs(
+      delayMs,
+      this.#pttReleaseDelayMs,
+    );
   }
 
   get isPttActive(): boolean {
@@ -631,6 +654,19 @@ export class SimAudioFacade {
    * Blocked while pilot TTS is active (Req. 15).
    */
   startPtt(): boolean {
+    if (this.#pttStopTimer !== undefined) {
+      this.#clearPttStopTimer();
+      if (this.#tts.isSpeaking) {
+        this.#finalizeStopPtt();
+        this.#opts.onNotice(
+          "Radio busy — pilot transmitting (PTT locked)",
+          "warn",
+        );
+        return false;
+      }
+      // PTT re-pressed during the release tail: keep recording seamlessly.
+      return true;
+    }
     if (this.#pttActive) return false;
     if (this.#tts.isSpeaking) {
       this.#opts.onNotice(
@@ -663,8 +699,24 @@ export class SimAudioFacade {
     return true;
   }
 
-  /** End Push-to-Talk transmission (Space release). */
+  /**
+   * End Push-to-Talk transmission (Space release).
+   * Waits `pttReleaseDelayMs` before stopping microphone capture so trailing
+   * syllables spoken as the operator releases the key are not clipped.
+   */
   stopPtt(): void {
+    if (!this.#pttActive || this.#pttStopTimer !== undefined) return;
+    if (this.#pttReleaseDelayMs <= 0) {
+      this.#finalizeStopPtt();
+      return;
+    }
+    this.#pttStopTimer = globalThis.setTimeout(() => {
+      this.#pttStopTimer = undefined;
+      this.#finalizeStopPtt();
+    }, this.#pttReleaseDelayMs);
+  }
+
+  #finalizeStopPtt(): void {
     if (!this.#pttActive) return;
     this.#pttActive = false;
     this.#opts.onPttStateChange(false);
@@ -672,6 +724,13 @@ export class SimAudioFacade {
     this.#recorder.stopRecording();
     if (!this.#pttUsedAiAudio && this.#stt.isSupported) {
       this.#stt.stop();
+    }
+  }
+
+  #clearPttStopTimer(): void {
+    if (this.#pttStopTimer !== undefined) {
+      globalThis.clearTimeout(this.#pttStopTimer);
+      this.#pttStopTimer = undefined;
     }
   }
 
@@ -697,6 +756,7 @@ export class SimAudioFacade {
   }
 
   stopAll(): void {
+    this.#clearPttStopTimer();
     if (this.#pttActive) {
       this.#pttActive = false;
       this.#pttUsedAiAudio = false;

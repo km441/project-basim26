@@ -1,11 +1,13 @@
-import type {
-  ClientConfig,
-  LevelBand,
-  MapUserConfig,
-  ServerDefaults,
-  SttEngine,
-  ThemeMode,
-  ViewportSnapshot,
+import {
+  type ClientConfig,
+  DEFAULT_PTT_RELEASE_DELAY_MS,
+  type LevelBand,
+  type MapUserConfig,
+  normalizePttReleaseDelayMs,
+  type ServerDefaults,
+  type SttEngine,
+  type ThemeMode,
+  type ViewportSnapshot,
 } from "../../shared/types.ts";
 
 export const CONFIG_STORAGE_KEY = "atc-radar:v1:config";
@@ -15,6 +17,7 @@ export const DEFAULT_SERVER_DEFAULTS: ServerDefaults = {
   defaultVoiceModel: "en-US",
   messageLineTimeoutMs: 6000,
   radarTickIntervalMs: 1000,
+  pttReleaseDelayMs: DEFAULT_PTT_RELEASE_DELAY_MS,
 };
 
 export interface StorageLike {
@@ -122,9 +125,18 @@ export class ConfigStore {
   update(
     patch: Partial<Omit<ClientConfig, "maps">>,
   ): ClientConfig {
+    const normalizedPatch = patch.pttReleaseDelayMs !== undefined
+      ? {
+        ...patch,
+        pttReleaseDelayMs: normalizePttReleaseDelayMs(
+          patch.pttReleaseDelayMs,
+          this.#config.pttReleaseDelayMs,
+        ),
+      }
+      : patch;
     this.#config = {
       ...this.#config,
-      ...patch,
+      ...normalizedPatch,
     };
     this.#save();
     return this.#config;
@@ -183,6 +195,10 @@ export class ConfigStore {
       sttEngine: this.#defaults.aiBackend?.audioCapable
         ? "ai-audio"
         : "browser",
+      pttReleaseDelayMs: normalizePttReleaseDelayMs(
+        this.#defaults.pttReleaseDelayMs,
+        DEFAULT_PTT_RELEASE_DELAY_MS,
+      ),
       theme: "dark",
       showSpeedVector: true,
       showDescriptions: true,
@@ -210,6 +226,10 @@ export class ConfigStore {
             ? parsed.voiceModel
             : base.voiceModel,
         sttEngine: parseSttEngine(parsed.sttEngine, base.sttEngine),
+        pttReleaseDelayMs: normalizePttReleaseDelayMs(
+          parsed.pttReleaseDelayMs,
+          base.pttReleaseDelayMs,
+        ),
         theme: parseTheme(parsed.theme, base.theme),
         showSpeedVector: typeof parsed.showSpeedVector === "boolean"
           ? parsed.showSpeedVector

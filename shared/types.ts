@@ -257,10 +257,29 @@ export interface MapUserConfig {
   readonly viewport?: ViewportSnapshot;
 }
 
+export const DEFAULT_PTT_RELEASE_DELAY_MS = 100;
+export const MIN_PTT_RELEASE_DELAY_MS = 0;
+export const MAX_PTT_RELEASE_DELAY_MS = 2000;
+
+export function normalizePttReleaseDelayMs(
+  value: unknown,
+  fallback = DEFAULT_PTT_RELEASE_DELAY_MS,
+): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return fallback;
+  }
+  const rounded = Math.round(value);
+  return Math.max(
+    MIN_PTT_RELEASE_DELAY_MS,
+    Math.min(MAX_PTT_RELEASE_DELAY_MS, rounded),
+  );
+}
+
 export interface ClientConfig {
   readonly lastExerciseId: string;
   readonly voiceModel: string;
   readonly sttEngine: SttEngine;
+  readonly pttReleaseDelayMs: number;
   readonly theme: ThemeMode;
   readonly showSpeedVector: boolean;
   readonly showDescriptions: boolean;
@@ -273,5 +292,6 @@ export interface ServerDefaults {
   readonly defaultVoiceModel: string;
   readonly messageLineTimeoutMs: number;
   readonly radarTickIntervalMs: number;
+  readonly pttReleaseDelayMs?: number;
   readonly aiBackend?: AiBackendInfo;
 }

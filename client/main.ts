@@ -1,15 +1,16 @@
 import type { ServerMessage } from "../shared/protocol.ts";
 import type { StereographicProjection } from "../shared/projection/stereographic.ts";
-import type {
-  AiBackendInfo,
-  AircraftState,
-  ExerciseSummary,
-  LevelBand,
-  ParsedMap,
-  ServerDefaults,
-  SimState,
-  SttEngine,
-  ThemeMode,
+import {
+  type AiBackendInfo,
+  type AircraftState,
+  type ExerciseSummary,
+  type LevelBand,
+  normalizePttReleaseDelayMs,
+  type ParsedMap,
+  type ServerDefaults,
+  type SimState,
+  type SttEngine,
+  type ThemeMode,
 } from "../shared/types.ts";
 import { SimAudioFacade } from "./audio/sim-audio.ts";
 import { ConfigStore, DEFAULT_SERVER_DEFAULTS } from "./config/config-store.ts";
@@ -68,6 +69,9 @@ async function fetchServerDefaults(): Promise<ServerDefaults> {
         DEFAULT_SERVER_DEFAULTS.messageLineTimeoutMs,
       radarTickIntervalMs: data.radarTickIntervalMs ??
         DEFAULT_SERVER_DEFAULTS.radarTickIntervalMs,
+      pttReleaseDelayMs: data.pttReleaseDelayMs ??
+        DEFAULT_SERVER_DEFAULTS.pttReleaseDelayMs,
+      ...(data.aiBackend ? { aiBackend: data.aiBackend } : {}),
     };
   } catch {
     return DEFAULT_SERVER_DEFAULTS;
@@ -228,6 +232,7 @@ async function bootstrap(): Promise<void> {
   });
 
   const sttSelect = requireElement<HTMLSelectElement>("stt-select");
+  const pttDelayInput = requireElement<HTMLInputElement>("ptt-delay-input");
   const aiStatusBadge = requireElement<HTMLElement>("ai-status-badge");
   const aiStatusText = requireElement<HTMLElement>("ai-status-text");
 
@@ -309,6 +314,7 @@ async function bootstrap(): Promise<void> {
   const simAudio = new SimAudioFacade({
     voiceModel: configStore.get().voiceModel,
     sttEngine: activeSttEngine,
+    pttReleaseDelayMs: configStore.get().pttReleaseDelayMs,
     onPttStateChange: (active) => {
       pttActive = active;
       redrawDynamic();
@@ -345,6 +351,35 @@ async function bootstrap(): Promise<void> {
     onNotice: (text, level) => {
       messageLine.show(text, level);
     },
+  });
+
+  pttDelayInput.value = String(configStore.get().pttReleaseDelayMs);
+
+  function commitPttDelayInput(): void {
+    const raw = pttDelayInput.value.trim();
+    const parsed = raw === "" ? Number.NaN : Number(raw);
+    const normalized = normalizePttReleaseDelayMs(
+      parsed,
+      configStore.get().pttReleaseDelayMs,
+    );
+    pttDelayInput.value = String(normalized);
+    if (normalized !== configStore.get().pttReleaseDelayMs) {
+      configStore.update({ pttReleaseDelayMs: normalized });
+      simAudio.setPttReleaseDelayMs(normalized);
+      messageLine.show(`PTT release delay set to ${normalized} ms`, "info");
+    }
+  }
+
+  pttDelayInput.addEventListener("change", () => {
+    commitPttDelayInput();
+  });
+
+  pttDelayInput.addEventListener("keydown", (ev: KeyboardEvent) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      commitPttDelayInput();
+      pttDelayInput.blur();
+    }
   });
 
   const levelBands = new LevelBandSlider(

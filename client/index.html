@@ -34,6 +34,23 @@
               <option value="browser">Browser STT</option>
             </select>
           </label>
+          <label class="ctrl-field ctrl-field--compact" for="ptt-delay-input"
+            title="Delay after releasing Space (PTT) before stopping audio recording (0–2000 ms)">
+            <span class="ctrl-label">PTT Tail</span>
+            <span class="ctrl-input-unit">
+              <input
+                id="ptt-delay-input"
+                type="number"
+                class="ctrl-input ctrl-input--delay"
+                min="0"
+                max="2000"
+                step="50"
+                value="100"
+                aria-label="PTT release delay in milliseconds"
+              />
+              <span class="ctrl-unit" aria-hidden="true">ms</span>
+            </span>
+          </label>
         </div>
 
         <div class="supervisor-group">

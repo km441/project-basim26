@@ -1,3 +1,33 @@
+// shared/types.ts
+function latLonDeg(lat, lon) {
+  return {
+    lat,
+    lon
+  };
+}
+function worldXY(x, y) {
+  return {
+    x,
+    y
+  };
+}
+function canvasIJ(i, j) {
+  return {
+    i,
+    j
+  };
+}
+var DEFAULT_PTT_RELEASE_DELAY_MS = 100;
+var MIN_PTT_RELEASE_DELAY_MS = 0;
+var MAX_PTT_RELEASE_DELAY_MS = 2e3;
+function normalizePttReleaseDelayMs(value, fallback = DEFAULT_PTT_RELEASE_DELAY_MS) {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return fallback;
+  }
+  const rounded = Math.round(value);
+  return Math.max(MIN_PTT_RELEASE_DELAY_MS, Math.min(MAX_PTT_RELEASE_DELAY_MS, rounded));
+}
+
 // client/audio/wav-encoder.ts
 var TARGET_AUDIO_SAMPLE_RATE = 16e3;
 function downsampleFloat32(input, inputSampleRate, targetSampleRate) {
@@ -494,13 +524,16 @@ var SimAudioFacade = class {
   #stt;
   #voiceModel;
   #sttEngine;
+  #pttReleaseDelayMs;
   #pttActive = false;
   #pttUsedAiAudio = false;
+  #pttStopTimer;
   #notifiedSttUnsupported = false;
   constructor(options) {
     this.#opts = options;
     this.#voiceModel = options.voiceModel;
     this.#sttEngine = options.sttEngine ?? "browser";
+    this.#pttReleaseDelayMs = normalizePttReleaseDelayMs(options.pttReleaseDelayMs, DEFAULT_PTT_RELEASE_DELAY_MS);
     this.#tts = new SpeechSynthesisAdapter((active) => {
       this.#opts.onTtsStateChange(active);
     });
@@ -517,6 +550,12 @@ var SimAudioFacade = class {
   }
   setSttEngine(engine) {
     this.#sttEngine = engine;
+  }
+  get pttReleaseDelayMs() {
+    return this.#pttReleaseDelayMs;
+  }
+  setPttReleaseDelayMs(delayMs) {
+    this.#pttReleaseDelayMs = normalizePttReleaseDelayMs(delayMs, this.#pttReleaseDelayMs);
   }
   get isPttActive() {
     return this.#pttActive;
@@ -556,6 +595,15 @@ var SimAudioFacade = class {
    * Blocked while pilot TTS is active (Req. 15).
    */
   startPtt() {
+    if (this.#pttStopTimer !== void 0) {
+      this.#clearPttStopTimer();
+      if (this.#tts.isSpeaking) {
+        this.#finalizeStopPtt();
+        this.#opts.onNotice("Radio busy \u2014 pilot transmitting (PTT locked)", "warn");
+        return false;
+      }
+      return true;
+    }
     if (this.#pttActive) return false;
     if (this.#tts.isSpeaking) {
       this.#opts.onNotice("Radio busy \u2014 pilot transmitting (PTT locked)", "warn");
@@ -576,14 +624,35 @@ var SimAudioFacade = class {
     }
     return true;
   }
-  /** End Push-to-Talk transmission (Space release). */
+  /**
+   * End Push-to-Talk transmission (Space release).
+   * Waits `pttReleaseDelayMs` before stopping microphone capture so trailing
+   * syllables spoken as the operator releases the key are not clipped.
+   */
   stopPtt() {
+    if (!this.#pttActive || this.#pttStopTimer !== void 0) return;
+    if (this.#pttReleaseDelayMs <= 0) {
+      this.#finalizeStopPtt();
+      return;
+    }
+    this.#pttStopTimer = globalThis.setTimeout(() => {
+      this.#pttStopTimer = void 0;
+      this.#finalizeStopPtt();
+    }, this.#pttReleaseDelayMs);
+  }
+  #finalizeStopPtt() {
     if (!this.#pttActive) return;
     this.#pttActive = false;
     this.#opts.onPttStateChange(false);
     this.#recorder.stopRecording();
     if (!this.#pttUsedAiAudio && this.#stt.isSupported) {
       this.#stt.stop();
+    }
+  }
+  #clearPttStopTimer() {
+    if (this.#pttStopTimer !== void 0) {
+      globalThis.clearTimeout(this.#pttStopTimer);
+      this.#pttStopTimer = void 0;
     }
   }
   async #dispatchAiAudioBlob(blob) {
@@ -603,6 +672,7 @@ var SimAudioFacade = class {
     return this.#recorder.playLastRecording();
   }
   stopAll() {
+    this.#clearPttStopTimer();
     if (this.#pttActive) {
       this.#pttActive = false;
       this.#pttUsedAiAudio = false;
@@ -624,7 +694,8 @@ var DEFAULT_SERVER_DEFAULTS = {
   defaultExerciseId: "SEAM09_LANGEN_BASIC",
   defaultVoiceModel: "en-US",
   messageLineTimeoutMs: 6e3,
-  radarTickIntervalMs: 1e3
+  radarTickIntervalMs: 1e3,
+  pttReleaseDelayMs: DEFAULT_PTT_RELEASE_DELAY_MS
 };
 function getBrowserStorage() {
   try {
@@ -701,9 +772,13 @@ var ConfigStore = class {
     return this.#config;
   }
   update(patch) {
+    const normalizedPatch = patch.pttReleaseDelayMs !== void 0 ? {
+      ...patch,
+      pttReleaseDelayMs: normalizePttReleaseDelayMs(patch.pttReleaseDelayMs, this.#config.pttReleaseDelayMs)
+    } : patch;
     this.#config = {
       ...this.#config,
-      ...patch
+      ...normalizedPatch
     };
     this.#save();
     return this.#config;
@@ -760,6 +835,7 @@ var ConfigStore = class {
       lastExerciseId: this.#defaults.defaultExerciseId,
       voiceModel: this.#defaults.defaultVoiceModel,
       sttEngine: this.#defaults.aiBackend?.audioCapable ? "ai-audio" : "browser",
+      pttReleaseDelayMs: normalizePttReleaseDelayMs(this.#defaults.pttReleaseDelayMs, DEFAULT_PTT_RELEASE_DELAY_MS),
       theme: "dark",
       showSpeedVector: true,
       showDescriptions: true,
@@ -782,6 +858,7 @@ var ConfigStore = class {
         lastExerciseId: typeof parsed.lastExerciseId === "string" && parsed.lastExerciseId.length > 0 ? parsed.lastExerciseId : base.lastExerciseId,
         voiceModel: typeof parsed.voiceModel === "string" && parsed.voiceModel.length > 0 ? parsed.voiceModel : base.voiceModel,
         sttEngine: parseSttEngine(parsed.sttEngine, base.sttEngine),
+        pttReleaseDelayMs: normalizePttReleaseDelayMs(parsed.pttReleaseDelayMs, base.pttReleaseDelayMs),
         theme: parseTheme(parsed.theme, base.theme),
         showSpeedVector: typeof parsed.showSpeedVector === "boolean" ? parsed.showSpeedVector : base.showSpeedVector,
         showDescriptions: typeof parsed.showDescriptions === "boolean" ? parsed.showDescriptions : base.showDescriptions,
@@ -800,26 +877,6 @@ var ConfigStore = class {
     }
   }
 };
-
-// shared/types.ts
-function latLonDeg(lat, lon) {
-  return {
-    lat,
-    lon
-  };
-}
-function worldXY(x, y) {
-  return {
-    x,
-    y
-  };
-}
-function canvasIJ(i, j) {
-  return {
-    i,
-    j
-  };
-}
 
 // shared/projection/dms.ts
 var CoordinateParseError = class extends Error {
@@ -3336,7 +3393,11 @@ async function fetchServerDefaults() {
       defaultExerciseId: data.defaultExerciseId ?? DEFAULT_SERVER_DEFAULTS.defaultExerciseId,
       defaultVoiceModel: data.defaultVoiceModel ?? DEFAULT_SERVER_DEFAULTS.defaultVoiceModel,
       messageLineTimeoutMs: data.messageLineTimeoutMs ?? DEFAULT_SERVER_DEFAULTS.messageLineTimeoutMs,
-      radarTickIntervalMs: data.radarTickIntervalMs ?? DEFAULT_SERVER_DEFAULTS.radarTickIntervalMs
+      radarTickIntervalMs: data.radarTickIntervalMs ?? DEFAULT_SERVER_DEFAULTS.radarTickIntervalMs,
+      pttReleaseDelayMs: data.pttReleaseDelayMs ?? DEFAULT_SERVER_DEFAULTS.pttReleaseDelayMs,
+      ...data.aiBackend ? {
+        aiBackend: data.aiBackend
+      } : {}
     };
   } catch {
     return DEFAULT_SERVER_DEFAULTS;
@@ -3479,6 +3540,7 @@ async function bootstrap() {
     }
   });
   const sttSelect = requireElement("stt-select");
+  const pttDelayInput = requireElement("ptt-delay-input");
   const aiStatusBadge = requireElement("ai-status-badge");
   const aiStatusText = requireElement("ai-status-text");
   let aiBackend = defaults.aiBackend ?? {
@@ -3535,6 +3597,7 @@ async function bootstrap() {
   const simAudio = new SimAudioFacade({
     voiceModel: configStore.get().voiceModel,
     sttEngine: activeSttEngine,
+    pttReleaseDelayMs: configStore.get().pttReleaseDelayMs,
     onPttStateChange: (active) => {
       pttActive = active;
       redrawDynamic();
@@ -3559,6 +3622,30 @@ async function bootstrap() {
     },
     onNotice: (text, level) => {
       messageLine.show(text, level);
+    }
+  });
+  pttDelayInput.value = String(configStore.get().pttReleaseDelayMs);
+  function commitPttDelayInput() {
+    const raw = pttDelayInput.value.trim();
+    const parsed = raw === "" ? Number.NaN : Number(raw);
+    const normalized = normalizePttReleaseDelayMs(parsed, configStore.get().pttReleaseDelayMs);
+    pttDelayInput.value = String(normalized);
+    if (normalized !== configStore.get().pttReleaseDelayMs) {
+      configStore.update({
+        pttReleaseDelayMs: normalized
+      });
+      simAudio.setPttReleaseDelayMs(normalized);
+      messageLine.show(`PTT release delay set to ${normalized} ms`, "info");
+    }
+  }
+  pttDelayInput.addEventListener("change", () => {
+    commitPttDelayInput();
+  });
+  pttDelayInput.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      commitPttDelayInput();
+      pttDelayInput.blur();
     }
   });
   const levelBands = new LevelBandSlider(requireElement("level-bands-track"), requireElement("level-bands-readout"), configStore.get().levelBand, (band) => {

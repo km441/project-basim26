@@ -1,11 +1,15 @@
 import { extname, join } from "@std/path";
-import type { ServerDefaults } from "../shared/types.ts";
+import {
+  DEFAULT_PTT_RELEASE_DELAY_MS,
+  type ServerDefaults,
+} from "../shared/types.ts";
 
 export const DEFAULT_SERVER_CONFIG: ServerDefaults = {
   defaultExerciseId: "SEAM09_LANGEN_BASIC",
   defaultVoiceModel: "en-US",
   messageLineTimeoutMs: 6000,
   radarTickIntervalMs: 1000,
+  pttReleaseDelayMs: DEFAULT_PTT_RELEASE_DELAY_MS,
 };
 
 export interface HttpServerOptions {

@@ -15,7 +15,7 @@ implementation and iterative extensions remain clearly separated.
 | Track                                | Scope                                                                                                                                        | Reference                                                            |
 | :----------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
 | **Initial Implementation (Ph. 1–6)** | DMS & Snyder stereographic projection, XML map parser, dual-canvas SDD, Supervisor FSM, kinematic + offline ADS-B replay, browser STT/TTS/Keep/Play, deterministic ICAO parser, manual label deconflicting, Level Bands, layers, tests & docs. | [`ARCHITECTURE.md`](./ARCHITECTURE.md), [`IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md) |
-| **Vibe-Coded Extensions (`VC-01`–`VC-11`)** | Real-time OpenSky ADS-B feed, local Ollama/Gemma 4 NLU & native audio STT, ICAO pseudo-pilot & strict mode, DFS identification, initial-contact guard & radio-check phraseology, floating cheat sheet, and UX refinements discovered during live radio/radar testing. | This document |
+| **Vibe-Coded Extensions (`VC-01`–`VC-12`)** | Real-time OpenSky ADS-B feed, local Ollama/Gemma 4 NLU & native audio STT, ICAO pseudo-pilot & strict mode, DFS identification, initial-contact guard & radio-check phraseology, floating cheat sheet, configurable PTT release tail, and UX refinements discovered during live radio/radar testing. | This document |
 
 > **Design Invariant**: Every extension preserves the baseline's **zero-plugin,
 > zero-external-bundler, offline-capable** architecture. Local AI (Ollama /
@@ -24,7 +24,7 @@ implementation and iterative extensions remain clearly separated.
 
 ---
 
-## 2. At a Glance (`VC-01` – `VC-11`)
+## 2. At a Glance (`VC-01` – `VC-12`)
 
 - **`VC-01`**: Keep VRR speech transcripts out of the manual fallback text input
 - **`VC-02`**: Realistic staggered pilot check-ins (entering flights only)
@@ -37,10 +37,11 @@ implementation and iterative extensions remain clearly separated.
 - **`VC-09`**: Optional native Gemma 4 multimodal audio STT + UI STT selector & mode/model badge
 - **`VC-10`**: DFS radar identification (`identified` / `radar contact`) & radio/comm check phraseology
 - **`VC-11`**: Reject control clearances before initial contact (radar identification) & eliminate route-echo hallucinations
+- **`VC-12`**: Configurable client-side PTT release delay (`100 ms` default, `0–2000 ms`) to prevent trailing-syllable clipping
 
 ---
 
-## 3. Detailed Requirements Catalog (`VC-01` – `VC-11`)
+## 3. Detailed Requirements Catalog (`VC-01` – `VC-12`)
 
 ### `VC-01` — Keep VRR Speech Transcripts Out of Fallback Text Input
 - **Motivation**: Pre-filling recognized Push-to-Talk transcripts into the manual
@@ -244,6 +245,28 @@ implementation and iterative extensions remain clearly separated.
 
 ---
 
+### `VC-12` — Configurable Client-Side PTT Release Delay (`100 ms` Default)
+- **Motivation**: Operators frequently release the `Space` Push-to-Talk key while
+  still finishing the final syllable or digit of a clearance, causing clipped
+  audio and misrecognitions.
+- **Behavior**:
+  - Adds a configurable `pttReleaseDelayMs` setting (`default: 100 ms`, clamped
+    to `0–2000 ms`) persisted in `ConfigStore` (`localStorage`) and advertised
+    in `ServerDefaults` (`/api/config`).
+  - Delays stopping both `MediaRecorder` (AI Audio / Playback) and browser
+    `SpeechRecognition` after releasing `Space` by `pttReleaseDelayMs`.
+  - Re-pressing `Space` during the release tail cancels the pending stop and
+    continues recording seamlessly; `stopAll()` / `dispose()` (pause, terminate,
+    disconnect) cancels the timer and stops immediately.
+  - Exposed via the **PTT Tail** (`ms`) numeric input next to **STT** in the
+    top supervisor bar.
+- **Files**: `shared/types.ts`, `server/http-server.ts`,
+  `client/config/config-store.ts`, `client/audio/sim-audio.ts`,
+  `client/index.html`, `client/styles/radar.css`, `client/main.ts`,
+  `tests/sim_audio_test.ts`, `tests/xml_map_parser_test.ts`.
+
+---
+
 ## 4. Additional Files Beyond `docs/IMPLEMENTATION_PLAN.md`
 
 | File | Introduced By | Purpose |
@@ -256,6 +279,7 @@ implementation and iterative extensions remain clearly separated.
 | `client/audio/wav-encoder.ts` | `VC-09` | Zero-dependency 16 kHz mono PCM16 WAV encoder |
 | `tests/adsb_live_test.ts` | `VC-03` | Unit tests for live OpenSky polling, filtering, and backoff |
 | `tests/ollama_nlu_test.ts` | `VC-04`–`VC-10` | Unit & session tests for Ollama NLU, strict ICAO, WAV & audio STT |
+| `tests/sim_audio_test.ts` | `VC-12` | Unit tests for `SimAudioFacade` configurable PTT release delay |
 
 ## 5. Environment Variables Added by Extensions
 
