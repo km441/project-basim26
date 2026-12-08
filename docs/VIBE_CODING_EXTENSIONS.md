@@ -1,0 +1,271 @@
+# Post-Baseline & Vibe-Coded Extensions
+
+**Baseline Specification**: [`docs/ARCHITECTURE.md`](./ARCHITECTURE.md) &
+[`docs/IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md) (Phases 1–6, derived
+from `Master's Thesis.pdf`)  
+**Scope of This Document**: Captures every requirement, UX refinement, and
+capability added **after / beyond** the initial Phase 1–6 thesis implementation
+plan during interactive testing and vibe coding, so the baseline thesis
+implementation and iterative extensions remain clearly separated.
+
+---
+
+## 1. Baseline vs. Vibe-Coded Boundary
+
+| Track                                | Scope                                                                                                                                        | Reference                                                            |
+| :----------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- |
+| **Initial Implementation (Ph. 1–6)** | DMS & Snyder stereographic projection, XML map parser, dual-canvas SDD, Supervisor FSM, kinematic + offline ADS-B replay, browser STT/TTS/Keep/Play, deterministic ICAO parser, manual label deconflicting, Level Bands, layers, tests & docs. | [`ARCHITECTURE.md`](./ARCHITECTURE.md), [`IMPLEMENTATION_PLAN.md`](./IMPLEMENTATION_PLAN.md) |
+| **Vibe-Coded Extensions (`VC-01`–`VC-11`)** | Real-time OpenSky ADS-B feed, local Ollama/Gemma 4 NLU & native audio STT, ICAO pseudo-pilot & strict mode, DFS identification, initial-contact guard & radio-check phraseology, floating cheat sheet, and UX refinements discovered during live radio/radar testing. | This document |
+
+> **Design Invariant**: Every extension preserves the baseline's **zero-plugin,
+> zero-external-bundler, offline-capable** architecture. Local AI (Ollama /
+> Gemma 4) and live OpenSky feeds are 100% optional and automatically degrade to
+> the deterministic baseline.
+
+---
+
+## 2. At a Glance (`VC-01` – `VC-11`)
+
+- **`VC-01`**: Keep VRR speech transcripts out of the manual fallback text input
+- **`VC-02`**: Realistic staggered pilot check-ins (entering flights only)
+- **`VC-03`**: Live OpenSky Network ADS-B monitoring pseudo-exercise (`ADSB_EDDF_LIVE`)
+- **`VC-04`**: Optional local AI NLU adapter (Ollama + Gemma 4, hybrid fast-path + fallback)
+- **`VC-05`**: Command-line AI conversation logging
+- **`VC-06`**: ICAO Doc 4444 pseudo-pilot persona & optional `OLLAMA_STRICT_ICAO=true` mode
+- **`VC-07`**: Early microphone permission request on full page load
+- **`VC-08`**: Draggable floating ICAO Doc 4444 phraseology cheat sheet (`h` / `?` + toolbar button)
+- **`VC-09`**: Optional native Gemma 4 multimodal audio STT + UI STT selector & mode/model badge
+- **`VC-10`**: DFS radar identification (`identified` / `radar contact`) & radio/comm check phraseology
+- **`VC-11`**: Reject control clearances before initial contact (radar identification) & eliminate route-echo hallucinations
+
+---
+
+## 3. Detailed Requirements Catalog (`VC-01` – `VC-11`)
+
+### `VC-01` — Keep VRR Speech Transcripts Out of Fallback Text Input
+- **Motivation**: Pre-filling recognized Push-to-Talk transcripts into the manual
+  `#command-input` field cluttered the fallback box and conflicted with manual
+  typing.
+- **Behavior**: Spoken VRR transcripts are logged exclusively to the Message
+  Line (`ATC (Voice): ...`) and never written into `#command-input`.
+- **Files**: `client/main.ts`, `client/ui/message-line.ts`.
+
+---
+
+### `VC-02` — Realistic Staggered Initial Pilot Check-Ins
+- **Motivation**: Having every aircraft in an exercise call in simultaneously at
+  `t = 0–5s` created unrealistic radio congestion and queued TTS lockouts.
+- **Behavior**: Only newly entering flights initiate frequency check-ins at
+  staggered intervals (`t = 4s, 28s, 55–56s, 85–88s`), while aircraft already
+  established inside the sector remain silent until addressed.
+- **Files**: `exercises/seam09-langen-basic.json`,
+  `exercises/seam12-conflict-descent.json`.
+
+---
+
+### `VC-03` — Live OpenSky Network ADS-B Pseudo-Exercise (`ADSB_EDDF_LIVE`)
+- **Motivation**: Extend the thesis's ADS-B replay concept (Ch. 13, fn. 36) to
+  display real live traffic around Frankfurt/Langen (`EDDF`/`EDGG`).
+- **Behavior**:
+  - Polls OpenSky Network `GET /api/states/all` for bounding box
+    `48.9–51.2°N, 6.8–10.6°E` every 10 seconds with 1 Hz geodesic dead-reckoning
+    between polls.
+  - Filters out grounded aircraft, maintains 4-dot sweep history, gracefully
+    backs off on HTTP `429` / network failures, and supports optional OAuth2
+    (`OPENSKY_CLIENT_ID` / `OPENSKY_CLIENT_SECRET`) or Basic auth
+    (`OPENSKY_USERNAME` / `OPENSKY_PASSWORD`).
+  - Disables ATC clearances with a clear readback notice.
+- **Files**: `server/sim/adsb-live.ts`, `exercises/adsb-eddf-live.json`,
+  `server/sim/exercise-loader.ts`, `server/sim/exercise-source.ts`,
+  `server/sim/session.ts`, `tests/adsb_live_test.ts`.
+
+---
+
+### `VC-04` — Optional Local AI NLU Adapter (Ollama + Gemma 4)
+- **Motivation**: Browser `SpeechRecognition` frequently mangles aviation
+  phraseology (`"Spessart"` → `"special"`, `"two eight zero"` → `"to 80"`),
+  breaking rigid regex/keyword parsers.
+- **Behavior**:
+  - Auto-probes local Ollama (`GET /api/tags`) on server startup (default
+    `OLLAMA_HOST=http://127.0.0.1:11434`, `OLLAMA_MODEL=gemma4:e4b`), warms the
+    model into memory (`keep_alive: "10m"`), and calls `/api/chat` with
+    `think: false` and strict JSON Schema `format`.
+  - Injects live sector state (active callsigns, spoken callsigns, FL, heading,
+    speed, active fixes) into the prompt to repair noisy transcripts.
+  - **Hybrid mode (`OLLAMA_MODE=hybrid`, default)**: Compact typed commands
+    (`AFR324 FL280`) stay `0ms` via deterministic `parseAtcClearance`; spoken
+    transcripts and free-form typed text escalate to Gemma 4. Also supports
+    `fallback` and `always` modes, or `OLLAMA_AI=off`.
+  - **Strict validation barrier**: Rejects hallucinated callsigns, unknown
+    fixes, and out-of-range numeric values; automatically falls back to
+    `parseAtcClearance` on timeout or HTTP/network error.
+  - Exposed via `GET /api/health` (`aiNlu`) and startup `sim:notice`.
+- **Files**: `server/ai/ollama-nlu.ts`, `server/sim/session.ts`,
+  `server/sim/exercise-loader.ts`, `server/ws-gateway.ts`,
+  `server/http-server.ts`, `server/main.ts`, `deno.json`,
+  `tests/ollama_nlu_test.ts`.
+
+---
+
+### `VC-05` — Command-Line AI Conversation Logging
+- **Motivation**: Make local AI recognition, latency, parsed JSON, and pilot
+  responses immediately observable during testing and prompt tuning.
+- **Behavior**: Whenever local Ollama AI is active, logs each clearance turn to
+  server stdout with input source (`speech` / `text` / `ai-audio`), transcript,
+  engine & duration in `ms`, structured parse output (plus raw model JSON on
+  unrecognized turns), and accepted/rejected pilot reply.
+- **Files**: `server/sim/session.ts`, `server/ws-gateway.ts`, `server/main.ts`.
+
+---
+
+### `VC-06` — ICAO Doc 4444 Pseudo-Pilot Persona & Optional Strict ICAO Mode
+- **Motivation**: Train ATC students realistically rather than blindly executing
+  contradictory or sloppy radio calls.
+- **Behavior**:
+  - **Standard Pseudo-Pilot Mode (always active with AI)**: Checks climb vs.
+    descend consistency against each aircraft's current flight level (e.g.,
+    ordering `"climb FL180"` while at `FL240` triggers a realistic pilot query:
+    *"Negative, we are at flight level two four zero, confirm descend flight
+    level one eight zero, Air France three two four?"*) and replies with
+    callsign-specific clarification queries on incomplete clearances.
+  - **Strict ICAO Mode (`OLLAMA_STRICT_ICAO=true`)**: Rejects casual /
+    non-standard phrasing (e.g., `"go up to 280"`, `"slow down"`) and asks the
+    student to restate using ICAO Doc 4444 phraseology while still forgiving
+    genuine browser STT homophones.
+  - Accepted clearances always delegate spoken readback synthesis to
+    `KinematicExerciseSource` so TTS never contradicts actual radar physics.
+- **Files**: `server/ai/ollama-nlu.ts`, `server/sim/session.ts`,
+  `server/main.ts`, `deno.json`, `tests/ollama_nlu_test.ts`.
+
+---
+
+### `VC-07` — Early Microphone Permission Acquisition on Page Load
+- **Motivation**: Requesting `getUserMedia` lazily on the first `Space` PTT
+  press popped a browser permission dialog mid-transmission, stealing window
+  focus and aborting PTT.
+- **Behavior**: Requests and caches the microphone `MediaStream` once full page
+  load finishes (`document.readyState === "complete"` / `window` `load`) with
+  deduplicated acquisition and `beforeunload` stream disposal.
+- **Files**: `client/audio/sim-audio.ts`, `client/main.ts`.
+
+---
+
+### `VC-08` — Floating Draggable ICAO Doc 4444 Phraseology Cheat Sheet
+- **Motivation**: Provide ATC trainees an instant, non-intrusive reference for
+  standard phraseology directly over the radar scope.
+- **Behavior**:
+  - Translucent, theme-aware (Dark & Daylight) floating panel inside
+    `#radar-container` (remains usable in Maximize mode `m`).
+  - Draggable by its header bar (clamped to radar bounds) with pointer/wheel
+    event isolation so interacting with the sheet never pans/zooms the radar.
+  - Toggled via the **Phraseology** toolbar button or `h` / `?` hotkey (`Escape`
+    closes it).
+  - Covers Identification & Radio Check, Heading, Flight Level, Altitude, Direct
+    to Fix (with Langen sector fixes), Speed & Compound clearances, and ICAO
+    digit pronunciation.
+  - Added deterministic `"altitude"` + `"thousand"` / `"feet"` parsing so every
+    cheat-sheet example works identically offline without AI.
+- **Files**: `client/ui/cheat-sheet.ts`, `client/index.html`,
+  `client/styles/radar.css`, `client/main.ts`, `shared/clearance-parser.ts`.
+
+---
+
+### `VC-09` — Optional Native Gemma 4 Multimodal Audio STT + UI Mode & Model Badge
+- **Motivation**: Replace or complement browser `SpeechRecognition` with 100%
+  local, browser-independent (including Firefox) acoustic transcription using
+  Gemma 4's native audio input capability, and clearly show the active mode and
+  model in the UI.
+- **Behavior**:
+  - Probes Ollama `POST /api/show` for `"audio"` capability and advertises
+    `defaults.aiBackend` (`available`, `audioCapable`, `model`, `mode`,
+    `strictIcao`) via `/api/config` and `session:welcome`.
+  - Encodes browser `MediaRecorder` PTT clips client-side to 16 kHz mono PCM16
+    WAV (`client/audio/wav-encoder.ts`, zero external dependencies) and sends
+    them over WebSocket as `voice:audio`.
+  - Backend sends WAV audio to Ollama `/v1/chat/completions` (`input_audio` +
+    strict JSON Schema) for single-shot verbatim transcription + clearance
+    extraction, returning optional `transcript` on `voice:readback`.
+  - Top bar **STT** selector lets the user switch between **AI Audio** (default
+    when supported) and **Browser STT** at any time (persisted in
+    `localStorage`).
+  - Live color-coded status pill (`#ai-status-badge`) next to Level Bands
+    continuously displays the active model, STT engine, NLU mode, and strict
+    ICAO state.
+- **Files**: `client/audio/wav-encoder.ts`, `client/audio/sim-audio.ts`,
+  `client/config/config-store.ts`, `client/net/ws-client.ts`,
+  `client/index.html`, `client/styles/radar.css`, `client/main.ts`,
+  `shared/types.ts`, `shared/protocol.ts`, `server/ai/ollama-nlu.ts`,
+  `server/sim/session.ts`, `server/ws-gateway.ts`, `server/main.ts`,
+  `tests/ollama_nlu_test.ts`.
+
+---
+
+### `VC-10` — DFS Radar Identification & Radio / Comm Check Phraseology
+- **Motivation**: Support authentic DFS check-in responses (`"<callsign>
+  identified"`) and standard radio/comm checks (`"<callsign> radio check"`).
+- **Behavior**:
+  - **Radar Identification**: Supports `"identified"`, `"ident"`, and `"radar
+    contact"` (standalone or combined with another clearance). Tracks
+    `identified` state per aircraft; standalone replies `"Roger,
+    <spokenCallsign>"` (`IDENT`), compound reads back the clearance (`IDENT,
+    ...`).
+  - **Radio / Comm Check**: Supports `"radio check"`, `"comm check"`, `"com
+    check"`, `"comcheck"`, and `"how do you read?"`, replying `"Readability
+    five, <spokenCallsign>"` (`RADIO CHECK`).
+  - Supported uniformly across `ClearanceCommand`, `KinematicExerciseSource`,
+    deterministic parser, Gemma 4 text & audio schemas (including strict ICAO
+    mode), and the floating cheat sheet.
+- **Files**: `server/sim/exercise-source.ts`, `server/sim/kinematics.ts`,
+  `shared/clearance-parser.ts`, `server/ai/ollama-nlu.ts`, `client/index.html`,
+  `tests/clearance_parser_test.ts`, `tests/kinematics_test.ts`,
+  `tests/ollama_nlu_test.ts`.
+
+---
+
+### `VC-11` — Initial-Contact Guard & Anti-Hallucination Prompt Hardening
+- **Motivation**: Control clearances must not be executed before initial contact
+  (radar identification) is completed for entering flights. Additionally,
+  including an aircraft's active route waypoint (`DCT:PSA`) in the LLM context
+  caused Gemma 4 to occasionally hallucinate `"proceed direct Spessart"` when
+  the trainee only said `"<callsign> identified"`.
+- **Behavior**:
+  - Entering flights (`checkinTimeSec` configured) start as `identified: false`;
+    flights already established in the sector start as `identified: true`.
+  - Before `identified === true`, control clearances (`FL`, `HDG`, `DCT`, `SPD`)
+    are rejected (`"<spokenCallsign>, confirm identified?"`), and any premature
+    or hallucinated clearance fields attached to an initial `"identified"` call
+    are stripped in both `validateOllamaClearanceJson` and
+    `KinematicExerciseSource.applyClearance`.
+  - Removed active `DCT:...` route waypoints from the Ollama sector prompt and
+    added an explicit anti-copy rule + standalone `"identified"` example.
+- **Files**: `shared/types.ts`, `server/sim/kinematics.ts`,
+  `server/ai/ollama-nlu.ts`, `client/index.html`, `tests/kinematics_test.ts`,
+  `tests/ollama_nlu_test.ts`, `tests/protocol_server_test.ts`.
+
+---
+
+## 4. Additional Files Beyond `docs/IMPLEMENTATION_PLAN.md`
+
+| File | Introduced By | Purpose |
+| :--- | :--- | :--- |
+| `docs/VIBE_CODING_EXTENSIONS.md` | — | This post-baseline specification document |
+| `exercises/adsb-eddf-live.json` | `VC-03` | Live OpenSky Frankfurt/Langen pseudo-exercise definition |
+| `server/sim/adsb-live.ts` | `VC-03` | Live OpenSky poller + 1 Hz dead-reckoning `ExerciseSource` |
+| `server/ai/ollama-nlu.ts` | `VC-04`, `VC-06`, `VC-09`, `VC-10` | Optional local Ollama/Gemma 4 text & audio NLU adapter |
+| `client/ui/cheat-sheet.ts` | `VC-08` | Draggable floating ICAO Doc 4444 cheat sheet controller |
+| `client/audio/wav-encoder.ts` | `VC-09` | Zero-dependency 16 kHz mono PCM16 WAV encoder |
+| `tests/adsb_live_test.ts` | `VC-03` | Unit tests for live OpenSky polling, filtering, and backoff |
+| `tests/ollama_nlu_test.ts` | `VC-04`–`VC-10` | Unit & session tests for Ollama NLU, strict ICAO, WAV & audio STT |
+
+## 5. Environment Variables Added by Extensions
+
+| Variable | Default | Introduced By | Purpose |
+| :--- | :--- | :--- | :--- |
+| `OPENSKY_CLIENT_ID` / `OPENSKY_CLIENT_SECRET` | unset | `VC-03` | Optional OpenSky OAuth2 credentials for higher API quota |
+| `OPENSKY_USERNAME` / `OPENSKY_PASSWORD` | unset | `VC-03` | Optional OpenSky Basic auth credentials |
+| `OLLAMA_AI` | enabled | `VC-04` | Set to `off`/`false`/`0` to disable local AI NLU |
+| `OLLAMA_HOST` | `http://127.0.0.1:11434` | `VC-04` | Local Ollama daemon URL |
+| `OLLAMA_MODEL` | `gemma4:e4b` | `VC-04`, `VC-09` | Ollama model tag (e.g. `gemma4:e4b`, `gemma4:e4b-mlx`) |
+| `OLLAMA_MODE` | `hybrid` | `VC-04` | NLU routing mode: `hybrid` \| `fallback` \| `always` |
+| `OLLAMA_TIMEOUT_MS` | `10000` | `VC-04` | Request timeout before falling back to deterministic parser |
+| `OLLAMA_STRICT_ICAO` | `false` | `VC-06` | Set to `true` to reject casual/non-ICAO phrasing on the radio |

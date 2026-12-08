@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<radarMap id="langen-training" name="Langen Training Sector (EDGG)">
+  <projection centerLat="N50 02 00.00" centerLon="E008 34 14.00"
+    initialSpanMeters="280000" />
+  <layers>
+    <layer id="BASIC" name="Basic Sector Boundaries" defaultVisible="true">
+      <polygon id="EDGG_S1" label="EDGG S1" color="#4f7744" lineStyle="solid"
+        closed="true">
+        <point pos="N50 56 00.00 E007 14 00.00" />
+        <point pos="N51 02 00.00 E008 42 00.00" />
+        <point pos="N50 52 00.00 E010 08 00.00" />
+        <point pos="N49 38 00.00 E010 18 00.00" />
+        <point pos="N49 08 00.00 E009 22 00.00" />
+        <point pos="N49 12 00.00 E007 40 00.00" />
+        <point pos="N49 52 00.00 E007 02 00.00" />
+      </polygon>
+      <polygon id="EDGG_SUB_SOUTH" label="EDGG SOUTH" color="#5e7f9e"
+        lineStyle="dashed" closed="false">
+        <point pos="N49 52 00.00 E007 02 00.00" />
+        <point pos="N49 56 00.00 E008 34 00.00" />
+        <point pos="N49 38 00.00 E010 18 00.00" />
+      </polygon>
+      <polygon id="EDMM_ADJ" label="EDMM" color="#3c5a74" lineStyle="dotted"
+        closed="false">
+        <point pos="N50 52 00.00 E010 08 00.00" />
+        <point pos="N50 40 00.00 E010 55 00.00" />
+        <point pos="N49 15 00.00 E010 52 00.00" />
+        <point pos="N49 08 00.00 E009 22 00.00" />
+      </polygon>
+    </layer>
+
+    <layer id="ATS_ROUTES" name="ATS Routes &amp; Airways"
+      defaultVisible="true">
+      <line id="T161" label="T161" color="#2d587c" lineStyle="dashed">
+        <point pos="N50 44 10.00 E007 32 00.00" />
+        <point pos="N50 15 02.00 E008 09 53.00" />
+        <point pos="N49 55 15.00 E009 20 54.00" />
+        <point pos="N49 08 30.00 E010 14 18.00" />
+      </line>
+      <line id="UL603" label="UL603" color="#2d587c" lineStyle="dashed">
+        <point pos="N50 48 00.00 E008 55 00.00" />
+        <point pos="N50 24 42.00 E009 14 57.00" />
+        <point pos="N49 55 15.00 E009 20 54.00" />
+        <point pos="N49 46 30.00 E008 59 12.00" />
+        <point pos="N49 20 12.00 E008 18 40.00" />
+      </line>
+      <line id="UN850" label="UN850" color="#2d587c" lineStyle="dashed">
+        <point pos="N50 42 15.00 E008 12 30.00" />
+        <point pos="N50 15 02.00 E008 09 53.00" />
+        <point pos="N49 46 54.00 E008 32 30.00" />
+        <point pos="N49 16 40.00 E008 38 12.00" />
+      </line>
+      <line id="Y180" label="Y180" color="#2d587c" lineStyle="dashed">
+        <point pos="N49 42 00.00 E007 20 00.00" />
+        <point pos="N49 46 54.00 E008 32 30.00" />
+        <point pos="N49 46 30.00 E008 59 12.00" />
+        <point pos="N49 43 03.00 E009 56 49.00" />
+      </line>
+      <line id="Z10" label="Z10" color="#2d587c" lineStyle="dashed">
+        <point pos="N50 38 20.00 E009 54 00.00" />
+        <point pos="N50 24 42.00 E009 14 57.00" />
+        <point pos="N50 03 13.00 E008 38 13.00" />
+        <point pos="N49 57 00.00 E007 42 00.00" />
+      </line>
+    </layer>
+
+    <layer id="FIXES" name="Reporting Points &amp; Fixes" defaultVisible="true">
+      <fix id="PSA" name="SPESSART" pos="N49 55 15.00 E009 20 54.00"
+        color="#6ea0c8" />
+      <fix id="KNG" name="KOENIG" pos="N49 46 30.00 E008 59 12.00"
+        color="#6ea0c8" />
+      <fix id="GED" name="GEDERN" pos="N50 24 42.00 E009 14 57.00"
+        color="#6ea0c8" />
+      <fix id="TAU" name="TAUNUS" pos="N50 15 02.00 E008 09 53.00"
+        color="#6ea0c8" />
+      <fix id="RID" name="RIED" pos="N49 46 54.00 E008 32 30.00"
+        color="#6ea0c8" />
+      <fix id="KERAX" name="KERAX" pos="N50 28 30.00 E009 34 20.00"
+        color="#6ea0c8" />
+      <fix id="OSMAX" name="OSMAX" pos="N50 35 12.00 E007 52 10.00"
+        color="#6ea0c8" />
+      <fix id="ANEKI" name="ANEKI" pos="N49 20 12.00 E008 18 40.00"
+        color="#6ea0c8" />
+      <fix id="UNOKO" name="UNOKO" pos="N50 44 10.00 E007 32 00.00"
+        color="#6ea0c8" />
+      <fix id="RAMOB" name="RAMOB" pos="N49 42 00.00 E007 20 00.00"
+        color="#6ea0c8" />
+      <fix id="DKB" name="DINKELSBUEHL" pos="N49 08 30.00 E010 14 18.00"
+        color="#6ea0c8" />
+      <fix id="ROXAP" name="ROXAP" pos="N50 48 00.00 E008 55 00.00"
+        color="#6ea0c8" />
+      <fix id="MTR" name="METRO" pos="N50 16 35.00 E008 50 55.00"
+        color="#6ea0c8" />
+      <fix id="CHA" name="CHARLIE" pos="N49 55 16.00 E009 02 23.00"
+        color="#6ea0c8" />
+    </layer>
+
+    <layer id="AIRPORTS" name="Airports &amp; Runways" defaultVisible="true">
+      <airport id="EDDF" name="Frankfurt" pos="N50 01 59.00 E008 34 14.00"
+        color="#7aa2c4" />
+      <runway id="EDDF_07C" label="07C/25C"
+        startPos="N50 01 38.00 E008 32 03.00"
+        endPos="N50 02 22.00 E008 35 12.00" color="#a0b8d0" />
+      <runway id="EDDF_07R" label="07R/25L"
+        startPos="N50 01 22.00 E008 32 05.00"
+        endPos="N50 02 06.00 E008 35 14.00" color="#a0b8d0" />
+      <runway id="EDDF_07L" label="07L/25R"
+        startPos="N50 02 18.00 E008 29 52.00"
+        endPos="N50 02 45.00 E008 32 02.00" color="#a0b8d0" />
+      <runway id="EDDF_18" label="18" startPos="N50 02 03.00 E008 31 33.00"
+        endPos="N49 59 56.00 E008 31 34.00" color="#a0b8d0" />
+      <airport id="EDFH" name="Frankfurt-Hahn" pos="N49 56 55.00 E007 15 50.00"
+        color="#7aa2c4" />
+      <runway id="EDFH_03" label="03/21" startPos="N49 56 03.00 E007 15 03.00"
+        endPos="N49 57 46.00 E007 16 37.00" color="#a0b8d0" />
+      <airport id="EDFE" name="Egelsbach" pos="N49 57 39.00 E008 38 29.00"
+        color="#7aa2c4" />
+      <airport id="EDFM" name="Mannheim" pos="N49 28 22.00 E008 30 51.00"
+        color="#7aa2c4" />
+      <airport id="EDDN" name="Nuernberg" pos="N49 29 55.00 E011 04 41.00"
+        color="#7aa2c4" />
+    </layer>
+
+    <layer id="CTR" name="Control Zones &amp; TMA" defaultVisible="false">
+      <circle id="EDDF_CTR" label="EDDF CTR 8NM"
+        centerPos="N50 01 59.00 E008 34 14.00" radiusNm="8" color="#6a8a5e"
+        lineStyle="solid" />
+      <circle id="EDDF_TMA" label="EDDF TMA 25NM"
+        centerPos="N50 01 59.00 E008 34 14.00" radiusNm="25" color="#6a8a5e"
+        lineStyle="dotted" />
+      <circle id="EDDF_APP" label="APP 40NM"
+        centerPos="N50 01 59.00 E008 34 14.00" radiusNm="40" color="#4c6b50"
+        lineStyle="dashed" />
+      <arc id="ILS_25_ARC" label="DME 12NM E"
+        centerPos="N50 01 59.00 E008 34 14.00" radiusNm="12" startDeg="35"
+        endDeg="125" color="#7da672" lineStyle="solid" />
+      <arc id="ILS_07_ARC" label="DME 12NM W"
+        centerPos="N50 01 59.00 E008 34 14.00" radiusNm="12" startDeg="215"
+        endDeg="305" color="#7da672" lineStyle="solid" />
+    </layer>
+
+    <layer id="NAVAIDS" name="VOR / NDB Navaids" defaultVisible="false">
+      <navaid id="FFM" type="VORDME" name="Frankfurt VOR/DME"
+        pos="N50 03 13.00 E008 38 13.00" color="#8fa8c8" />
+      <navaid id="TAU_VOR" type="VORDME" name="Taunus VOR/DME"
+        pos="N50 15 02.00 E008 09 53.00" color="#8fa8c8" />
+      <navaid id="RID_VOR" type="VORDME" name="Ried VOR/DME"
+        pos="N49 46 54.00 E008 32 30.00" color="#8fa8c8" />
+      <navaid id="GED_VOR" type="VOR" name="Gedern VOR"
+        pos="N50 24 42.00 E009 14 57.00" color="#8fa8c8" />
+      <navaid id="WUR" type="VOR" name="Wuerzburg VOR"
+        pos="N49 43 03.00 E009 56 49.00" color="#8fa8c8" />
+      <navaid id="FRD" type="NDB" name="Frankfurt NDB"
+        pos="N50 04 38.00 E008 42 54.00" color="#8fa8c8" />
+    </layer>
+
+    <layer id="RESTRICTED" name="Restricted &amp; Danger Areas"
+      defaultVisible="false">
+      <polygon id="ED_R135" label="ED-R135" color="#8c5a5a" lineStyle="dotted"
+        closed="true">
+        <point pos="N50 22 00.00 E007 35 00.00" />
+        <point pos="N50 22 00.00 E007 52 00.00" />
+        <point pos="N50 10 00.00 E007 52 00.00" />
+        <point pos="N50 10 00.00 E007 35 00.00" />
+      </polygon>
+      <circle id="ED_D42" label="ED-D42" centerPos="N49 32 00.00 E009 35 00.00"
+        radiusNm="6" color="#8c5a5a" lineStyle="dashed" />
+    </layer>
+  </layers>
+</radarMap>

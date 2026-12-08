@@ -1,0 +1,16 @@
+{
+  "id": "ADSB_EDDF_LIVE",
+  "name": "ADS-B Live — Frankfurt (EDDF) OpenSky Network",
+  "description": "Live real-time ADS-B surveillance feed from OpenSky Network over the Langen/Frankfurt (EDGG) sector with 1 Hz dead-reckoning between polls. Clearances disabled.",
+  "kind": "adsb-live",
+  "mapId": "langen-training",
+  "defaultVoiceModel": "en-US",
+  "defaultLevelBand": { "lowFL": 50, "highFL": 450 },
+  "bounds": {
+    "lamin": 48.9,
+    "lomin": 6.8,
+    "lamax": 51.2,
+    "lomax": 10.6
+  },
+  "pollIntervalSec": 10
+}
